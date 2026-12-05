@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { parseBucketRows, parseGePrices, rowToFurniture, type FurnitureRow } from '../data/wiki'
+import { decodePlan, emptyPlan, encodePlan, placementIssues, shoppingList, type PlacedRoom, type Plan } from './plan'
+
+const rows: FurnitureRow[] = [
+  ['Oak chair', 'Furnishings', 'Chairs', 15, 120, null, [['Oak plank', 2]]],
+  ['Gold sink', 'Functional', 'Water Source', 115, 10067, null, [['Gold bar', 15], ['Coins', 100000000]]],
+  ['Basic jewellery box', 'Teleports', 'Teleport Portals', 81, 861, null, [['Mahogany plank', 3], ['Ring of respawn (new)', 3]]],
+  ['Fancy jewellery box', 'Teleports', 'Teleport Portals', 86, 1577, null, [['Basic jewellery box', 1], ['Mahogany plank', 2]]],
+  ['Guthix altar', 'Functional', 'Altars', 105, 5899, 'Furniture plans: Guthix altar', [['Triskelion', 4], ['Magic stone', 3]]],
+]
+const furn = new Map(rows.map(rowToFurniture).map((f) => [f.name, f]))
+const prices = { 'Oak plank': 800, 'Gold bar': 2000, 'Mahogany plank': 1000, 'Ring of respawn (new)': 10000, 'Magic stone': 1_000_000 }
+
+const room = (p: Partial<PlacedRoom>): PlacedRoom => ({ id: Math.random().toString(), type: 'square', floor: 0, x: 0, y: 0, rot: 0, stairs: false, floorStyle: 'wood', furniture: {}, ...p })
+const plan = (rooms: PlacedRoom[], level = 99): Plan => ({ ...emptyPlan(), level, rooms })
+
+describe('shoppingList', () => {
+  it('adds room coins, doubles them for stairs and adds floor styles', () => {
+    const l = shoppingList(plan([room({ stairs: true }), room({ x: 8, type: 'hallway', floorStyle: 'teak' })]), furn, prices)
+    expect(l.roomCoins).toBe(2_000 + 5_000)
+    expect(l.floorStyleCoins).toBe(10_000)
+    expect(l.requirements.some((r) => r.reason === 'Stairs' && r.level === 30)).toBe(true)
+  })
+
+  it('counts materials, GE totals and coins in recipes', () => {
+    const l = shoppingList(plan([room({ furniture: { 'Oak chair': 4, 'Gold sink': 1 } })]), furn, prices)
+    expect(l.materials.find((m) => m.name === 'Oak plank')).toMatchObject({ qty: 8, total: 6400 })
+    expect(l.furnitureCoins).toBe(100_000_000)
+    expect(l.materialGeTotal).toBe(6400 + 30000)
+    expect(l.totalGold).toBe(1000 + 6400 + 30000 + 100_000_000)
+    expect(l.highestLevel).toBe(115)
+    expect(l.xp).toBe(4 * 120 + 10067)
+  })
+
+  it('expands furniture made from other furniture', () => {
+    const l = shoppingList(plan([room({ furniture: { 'Fancy jewellery box': 2 } })]), furn, prices)
+    expect(l.subBuilds).toEqual([{ name: 'Basic jewellery box', qty: 2 }])
+    expect(l.materials.find((m) => m.name === 'Mahogany plank')?.qty).toBe(2 * 2 + 2 * 3)
+    expect(l.xp).toBe(2 * 1577 + 2 * 861)
+  })
+
+  it('lists plans and items with no GE price apart', () => {
+    const l = shoppingList(plan([room({ furniture: { 'Guthix altar': 1 } })]), furn, prices)
+    expect(l.plans).toEqual([{ furniture: 'Guthix altar', plans: 'Furniture plans: Guthix altar', price: null }])
+    expect(l.noPrice.map((m) => m.name)).toEqual(['Triskelion'])
+  })
+
+  it('needs the right level for room and furniture counts', () => {
+    const rooms = Array.from({ length: 11 }, (_, i) => room({ x: (i % 4) * 10, y: Math.floor(i / 4) * 10 }))
+    const l = shoppingList(plan(rooms), furn, prices)
+    expect(l.requirements.find((r) => r.reason.includes('room limit'))?.level).toBe(60)
+  })
+})
+
+describe('placementIssues', () => {
+  it('allows adjoining rooms and flags overlap, small gaps and corner touch', () => {
+    expect(placementIssues(plan([room({}), room({ x: 8 })]))).toEqual([])
+    expect(placementIssues(plan([room({}), room({ x: 10 })]))).toEqual([])
+    expect(placementIssues(plan([room({}), room({ x: 4 })]))[0].message).toMatch(/overlaps/)
+    expect(placementIssues(plan([room({}), room({ x: 9 })]))[0].message).toMatch(/1 tile apart/)
+    expect(placementIssues(plan([room({}), room({ x: 8, y: 8 })]))[0].message).toMatch(/corner/)
+    expect(placementIssues(plan([room({ x: 44 })]))[0].message).toMatch(/outside/)
+  })
+
+  it('needs stairs below upper floors and same type on the second floor', () => {
+    expect(placementIssues(plan([room({}), room({ floor: 1 })])).some((i) => /no room on the ground floor has stairs/.test(i.message))).toBe(true)
+    const ok = plan([room({ stairs: true }), room({ floor: 1, stairs: true }), room({ floor: 2 })])
+    expect(placementIssues(ok).filter((i) => i.severity === 'error')).toEqual([])
+    const bad = plan([room({ stairs: true }), room({ floor: 1, stairs: true }), room({ floor: 2, type: 'cross' })])
+    expect(placementIssues(bad).some((i) => /same room type/.test(i.message))).toBe(true)
+  })
+
+  it('rotates hallways', () => {
+    expect(placementIssues(plan([room({ type: 'hallway', rot: 90 }), room({ x: 8 })]))).toEqual([])
+    expect(placementIssues(plan([room({ type: 'hallway', rot: 0 }), room({ x: 4 })]))).toEqual([])
+  })
+})
+
+describe('share links and wiki parsing', () => {
+  it('round-trips a plan', () => {
+    const p = plan([room({ label: 'Kitchen é', furniture: { 'Oak chair': 2 } })], 75)
+    expect(decodePlan(encodePlan(p))).toEqual(p)
+    expect(decodePlan('not-valid')).toBeNull()
+  })
+
+  it('parses Bucket API rows and GE price data', () => {
+    const f = parseBucketRows([
+      {
+        'furniture.page_name': 'Oak table',
+        'furniture.category': 'Furnishings',
+        'furniture.subcategory': 'Tables',
+        'recipe.production_json': JSON.stringify({ materials: [{ name: 'Oak plank', quantity: '4' }], skills: [{ name: 'Construction', level: '32', experience: '240' }] }),
+      },
+      { 'furniture.page_name': 'Oak table', 'furniture.category': 'Furnishings' },
+      { 'furniture.page_name': 'Diorama', 'furniture.plans': 'Some plans' },
+    ])
+    expect(f).toEqual([
+      { name: 'Diorama', category: 'Misc', subcategory: '', level: null, xp: null, plans: 'Some plans', materials: [] },
+      { name: 'Oak table', category: 'Furnishings', subcategory: 'Tables', level: 32, xp: 240, plans: null, materials: [{ name: 'Oak plank', qty: 4 }] },
+    ])
+    expect(parseGePrices({ '%LAST_UPDATE%': 5, '%LAST_UPDATE_F%': 'x', Logs: 10 })).toEqual({ updated: 5, prices: { Logs: 10 } })
+  })
+})
