@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import FurnitureBrowser from './FurnitureBrowser'
 import { FLOOR_NAMES, FLOOR_STYLES, ROOM_BY_ID } from '../data/rooms'
 import { wikiUrl, type Furniture } from '../data/wiki'
 import { formatGp, pieceCost, shortGp, type PlacedRoom, type Rotation } from '../lib/plan'
@@ -17,20 +17,6 @@ interface Props {
 
 export default function RoomPanel({ room, furniture, byName, prices, level, onChange, onSetFurniture, onDelete, onDuplicate }: Props) {
   const t = ROOM_BY_ID[room.type]
-  const [query, setQuery] = useState('')
-  const [category, setCategory] = useState('')
-  const [hideHigh, setHideHigh] = useState(false)
-
-  const categories = useMemo(() => [...new Set(furniture.map((f) => f.category))].sort(), [furniture])
-
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return furniture
-      .filter((f) => (!category || f.category === category) && (!hideHigh || (f.level ?? 0) <= level))
-      .filter((f) => !q || f.name.toLowerCase().includes(q) || f.subcategory.toLowerCase().includes(q))
-      .slice(0, 150)
-  }, [furniture, query, category, hideHigh, level])
-
   const entries = Object.entries(room.furniture).filter(([, n]) => n > 0)
   const roomCost = t.price * (room.stairs ? 2 : 1)
 
@@ -60,7 +46,7 @@ export default function RoomPanel({ room, furniture, byName, prices, level, onCh
           Space {t.usable} tiles
         </span>
         <span>
-          Doorways {t.doorways}
+          Doorways {t.doors.length}
         </span>
       </div>
 
@@ -131,45 +117,7 @@ export default function RoomPanel({ room, furniture, byName, prices, level, onCh
       </ul>
 
       <h3>Add furniture</h3>
-      <div className="row wrap">
-        <input className="grow" type="search" placeholder={`Search ${furniture.length} items…`} value={query} onChange={(e) => setQuery(e.target.value)} />
-        <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
-          <option value="">All categories</option>
-          {categories.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-      </div>
-      <label className="check small">
-        <input type="checkbox" checked={hideHigh} onChange={(e) => setHideHigh(e.target.checked)} />
-        Hide items above my level ({level})
-      </label>
-      <ul className="search-results">
-        {results.map((f) => {
-          const c = pieceCost(f, prices)
-          const tooHigh = (f.level ?? 0) > level
-          return (
-            <li key={f.name} className={tooHigh ? 'too-high' : ''}>
-              <button className="add" onClick={() => onSetFurniture(f.name, (room.furniture[f.name] ?? 0) + 1)} aria-label={`Add ${f.name}`}>
-                +
-              </button>
-              <span className="grow">
-                <span className="furn-name">{f.name}</span>
-                {f.plans && <span className="tag plans">plans</span>}
-                <span className="muted small block">
-                  {f.subcategory || f.category} · lvl {f.level ?? '?'} · {f.materials.map((m) => `${m.qty}× ${m.name}`).join(', ') || 'no recipe'}
-                </span>
-              </span>
-              <span className="muted small right">
-                {shortGp(c.gp)}
-                {c.complete ? '' : '+'}
-              </span>
-            </li>
-          )
-        })}
-        {results.length === 0 && <li className="muted small">No furniture matches.</li>}
-      </ul>
-      <p className="muted small">“+” after a price: some materials have no GE price.</p>
+      <FurnitureBrowser furniture={furniture} prices={prices} level={level} onAdd={(name) => onSetFurniture(name, (room.furniture[name] ?? 0) + 1)} />
     </div>
   )
 }
