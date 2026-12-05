@@ -10,33 +10,36 @@ export type RoomShape =
   | 'end-rounded'
   | 'corner-rounded'
 
+/** A door mark: centre point on an edge, before rotation. 'h' = on a top/bottom edge, 'v' = on a left/right edge. */
+export type Door = [number, number, 'h' | 'v']
+
 export interface RoomType {
   id: string
   name: string
   w: number
   h: number
   usable: string
-  doorways: number
   price: number
   level: number
   shape: RoomShape
+  doors: Door[]
 }
 
 export const PLOT_SIZE = 48
 
 export const ROOM_TYPES: RoomType[] = [
-  { id: 'square', name: 'Square', w: 8, h: 8, usable: '64', doorways: 4, price: 1_000, level: 1, shape: 'rect' },
-  { id: 'square-small', name: 'Square (small)', w: 4, h: 4, usable: '16', doorways: 4, price: 10_000, level: 20, shape: 'rect' },
-  { id: 'square-large', name: 'Square (large)', w: 16, h: 16, usable: '256', doorways: 4, price: 500_000, level: 95, shape: 'rect' },
-  { id: 'hallway', name: 'Hallway', w: 4, h: 8, usable: '32', doorways: 4, price: 5_000, level: 10, shape: 'rect' },
-  { id: 'hallway-long', name: 'Hallway (long)', w: 4, h: 16, usable: '64', doorways: 4, price: 30_000, level: 30, shape: 'rect' },
-  { id: 'hallway-large', name: 'Hallway (large)', w: 8, h: 16, usable: '128', doorways: 4, price: 250_000, level: 90, shape: 'rect' },
-  { id: 'cross', name: 'Cross', w: 8, h: 8, usable: '48', doorways: 4, price: 50_000, level: 50, shape: 'cross' },
-  { id: 'corner', name: 'Corner', w: 8, h: 8, usable: '48', doorways: 4, price: 50_000, level: 40, shape: 'corner' },
-  { id: 't-shape', name: 'T-Shape', w: 8, h: 8, usable: '48', doorways: 4, price: 50_000, level: 45, shape: 't' },
-  { id: 'octagon', name: 'Octagon', w: 8, h: 8, usable: '~60', doorways: 4, price: 150_000, level: 60, shape: 'octagon' },
-  { id: 'end-rounded', name: 'End (rounded)', w: 8, h: 8, usable: '~56', doorways: 1, price: 175_000, level: 75, shape: 'end-rounded' },
-  { id: 'corner-rounded', name: 'Corner (rounded)', w: 8, h: 8, usable: '~60', doorways: 2, price: 125_000, level: 70, shape: 'corner-rounded' },
+  { id: 'square', name: 'Square', w: 8, h: 8, usable: '64', price: 1_000, level: 1, shape: 'rect', doors: [[4, 0, 'h'], [4, 8, 'h'], [0, 4, 'v'], [8, 4, 'v']] },
+  { id: 'square-small', name: 'Square (small)', w: 4, h: 4, usable: '16', price: 10_000, level: 20, shape: 'rect', doors: [[2, 0, 'h'], [2, 4, 'h'], [0, 2, 'v'], [4, 2, 'v']] },
+  { id: 'square-large', name: 'Square (large)', w: 16, h: 16, usable: '256', price: 500_000, level: 95, shape: 'rect', doors: [[4, 0, 'h'], [12, 0, 'h'], [4, 16, 'h'], [12, 16, 'h'], [0, 4, 'v'], [0, 12, 'v'], [16, 4, 'v'], [16, 12, 'v']] },
+  { id: 'hallway', name: 'Hallway', w: 4, h: 8, usable: '32', price: 5_000, level: 10, shape: 'rect', doors: [[2, 0, 'h'], [2, 8, 'h'], [0, 4, 'v'], [4, 4, 'v']] },
+  { id: 'hallway-long', name: 'Hallway (long)', w: 4, h: 16, usable: '64', price: 30_000, level: 30, shape: 'rect', doors: [[2, 0, 'h'], [2, 16, 'h'], [0, 4, 'v'], [0, 12, 'v'], [4, 4, 'v'], [4, 12, 'v']] },
+  { id: 'hallway-large', name: 'Hallway (large)', w: 8, h: 16, usable: '128', price: 250_000, level: 90, shape: 'rect', doors: [[4, 0, 'h'], [4, 16, 'h'], [0, 4, 'v'], [0, 12, 'v'], [8, 4, 'v'], [8, 12, 'v']] },
+  { id: 'cross', name: 'Cross', w: 8, h: 8, usable: '48', price: 50_000, level: 50, shape: 'cross', doors: [[4, 0, 'h'], [4, 8, 'h'], [0, 4, 'v'], [8, 4, 'v']] },
+  { id: 'corner', name: 'Corner', w: 8, h: 8, usable: '48', price: 50_000, level: 40, shape: 'corner', doors: [[4, 0, 'h'], [8, 2, 'v'], [0, 4, 'v'], [2, 8, 'h']] },
+  { id: 't-shape', name: 'T-Shape', w: 8, h: 8, usable: '48', price: 50_000, level: 45, shape: 't', doors: [[4, 0, 'h'], [0, 2, 'v'], [8, 2, 'v'], [4, 8, 'h']] },
+  { id: 'octagon', name: 'Octagon', w: 8, h: 8, usable: '~60', price: 150_000, level: 60, shape: 'octagon', doors: [[4, 0, 'h'], [4, 8, 'h'], [0, 4, 'v'], [8, 4, 'v']] },
+  { id: 'end-rounded', name: 'End (rounded)', w: 8, h: 8, usable: '~56', price: 175_000, level: 75, shape: 'end-rounded', doors: [[4, 8, 'h']] },
+  { id: 'corner-rounded', name: 'Corner (rounded)', w: 8, h: 8, usable: '~60', price: 125_000, level: 70, shape: 'corner-rounded', doors: [[8, 4, 'v'], [4, 8, 'h']] },
 ]
 
 export const ROOM_BY_ID: Record<string, RoomType> = Object.fromEntries(ROOM_TYPES.map((r) => [r.id, r]))

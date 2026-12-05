@@ -1,9 +1,13 @@
 import { FURNITURE_LIMITS, ROOM_LIMITS, limitForLevel } from '../data/rooms'
-import { wikiUrl } from '../data/wiki'
-import { formatGp, shortGp, type ShoppingList } from '../lib/plan'
+import { FLOOR_NAMES } from '../data/rooms'
+import { wikiUrl, type Furniture } from '../data/wiki'
+import { formatGp, pieceCost, roomName, shortGp, type Plan, type ShoppingList } from '../lib/plan'
 
 interface Props {
   list: ShoppingList
+  plan: Plan
+  byName: Map<string, Furniture>
+  prices: Record<string, number>
   level: number
   priceDate: string
 }
@@ -21,7 +25,7 @@ function toCsv(list: ShoppingList): string {
   return rows.map((r) => r.map((c) => (typeof c === 'string' && /[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\n')
 }
 
-export default function ShoppingListView({ list, level, priceDate }: Props) {
+export default function ShoppingListView({ list, plan, byName, prices, level, priceDate }: Props) {
   const roomLimit = limitForLevel(ROOM_LIMITS, level)
   const furnLimit = limitForLevel(FURNITURE_LIMITS, level)
   const top = list.requirements[0]
@@ -83,6 +87,44 @@ export default function ShoppingListView({ list, level, priceDate }: Props) {
           </span>
         </div>
       </div>
+
+      <h3>Furniture by room</h3>
+      {plan.rooms.length === 0 ? (
+        <p className="muted">No rooms yet.</p>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Room</th>
+              <th>Furniture</th>
+              <th className="num">Pieces</th>
+              <th className="num">GE cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...plan.rooms]
+              .sort((a, b) => a.floor - b.floor)
+              .map((r) => {
+                const items = Object.entries(r.furniture).filter(([, n]) => n > 0)
+                const cost = items.reduce((sum, [name, n]) => {
+                  const f = byName.get(name)
+                  return sum + (f ? pieceCost(f, prices).gp * n : 0)
+                }, 0)
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      {roomName(r)}
+                      <span className="muted small block">{FLOOR_NAMES[r.floor]}</span>
+                    </td>
+                    <td className="small">{items.length ? items.map(([name, n]) => `${n}× ${name}`).join(', ') : <span className="muted">None</span>}</td>
+                    <td className="num">{items.reduce((a, [, n]) => a + n, 0)}</td>
+                    <td className="num">{formatGp(cost)}</td>
+                  </tr>
+                )
+              })}
+          </tbody>
+        </table>
+      )}
 
       <div className="row space">
         <h3>Materials to buy</h3>

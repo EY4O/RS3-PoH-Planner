@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
 import { roomName, roomSize, type PlacedRoom, type Rotation } from '../lib/plan'
-import { shapePath } from '../lib/shapes'
+import { doorsPath, shapePath } from '../lib/shapes'
 
 interface Props {
   rooms: PlacedRoom[]
@@ -21,11 +21,10 @@ function RoomGlyph({ room, className }: { room: { type: string; x: number; y: nu
   const cx = room.x + W / 2
   const cy = room.y + H / 2
   return (
-    <path
-      className={className}
-      d={shapePath(t.shape, t.w, t.h)}
-      transform={`translate(${cx - t.w / 2},${cy - t.h / 2}) rotate(${room.rot},${t.w / 2},${t.h / 2})`}
-    />
+    <g transform={`translate(${cx - t.w / 2},${cy - t.h / 2}) rotate(${room.rot},${t.w / 2},${t.h / 2})`}>
+      <path className={className} d={shapePath(t.shape, t.w, t.h)} />
+      {className !== 'room-below' && <path className="doors" d={doorsPath(t.doors)} />}
+    </g>
   )
 }
 

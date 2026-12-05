@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import FurnitureBrowser from './components/FurnitureBrowser'
 import Grid from './components/Grid'
 import RoomPanel from './components/RoomPanel'
 import ShoppingListView from './components/ShoppingListView'
@@ -11,6 +12,7 @@ import {
   formatGp,
   newId,
   placementIssues,
+  roomName,
   sanitizePlan,
   shoppingList,
   type Issue,
@@ -18,7 +20,7 @@ import {
   type Plan,
   type Rotation,
 } from './lib/plan'
-import { shapePath } from './lib/shapes'
+import { doorsPath, shapePath } from './lib/shapes'
 import './App.css'
 
 const STORAGE_KEY = 'poh-plan-v1'
@@ -246,25 +248,30 @@ export default function App() {
             <ul className="room-types">
               {ROOM_TYPES.map((t) => {
                 const active = placing?.type === t.id
+                const m = Math.max(t.w, t.h)
                 return (
                   <li key={t.id}>
                     <button
                       className={`room-type ${active ? 'active' : ''} ${t.level > plan.level ? 'too-high' : ''}`}
+                      title={`${t.name}: ${t.w}×${t.h} tiles, ${t.usable} usable, ${t.doors.length} doorways`}
                       onClick={() => {
                         setPlacing(active ? null : { type: t.id, rot: 0 })
                         setSelectedId(null)
                       }}
                     >
-                      <svg viewBox={`-0.5 -0.5 ${Math.max(t.w, t.h) + 1} ${Math.max(t.w, t.h) + 1}`} className="room-icon" aria-hidden>
-                        <path d={shapePath(t.shape, t.w, t.h)} transform={`translate(${(Math.max(t.w, t.h) - t.w) / 2},${(Math.max(t.w, t.h) - t.h) / 2})`} />
-                      </svg>
-                      <span className="grow">
-                        {t.name}
-                        <span className="muted small block">
-                          {t.w}×{t.h} · lvl {t.level}
-                        </span>
+                      <span className="room-preview">
+                        <svg viewBox={`-1 -1 ${m + 2} ${m + 2}`} aria-hidden>
+                          <g transform={`translate(${(m - t.w) / 2},${(m - t.h) / 2})`}>
+                            <path className="preview-shape" d={shapePath(t.shape, t.w, t.h)} />
+                            <path className="preview-doors" d={doorsPath(t.doors)} />
+                          </g>
+                        </svg>
                       </span>
-                      <span className="small">{formatGp(t.price)}</span>
+                      <span className="room-type-name">
+                        {t.name}
+                        <span className="lvl">Lvl {t.level}</span>
+                      </span>
+                      <span className="room-type-price">{formatGp(t.price)} gp</span>
                     </button>
                   </li>
                 )
@@ -319,21 +326,40 @@ export default function App() {
               />
             ) : (
               <div className="panel">
-                <h3>How to use</h3>
-                <ol className="small">
-                  <li>Set your Construction level at the top.</li>
-                  <li>Pick a room on the left and click the plot to place it. Drag a room to move it.</li>
-                  <li>Click a room to add furniture, stairs and a floor style.</li>
-                  <li>Open “Shopping list” to see all materials, GE costs and the total gold.</li>
-                </ol>
-                <p className="muted small">The plot is 48×48 tiles. Separate rooms must be at least 2 tiles apart. Stairs double the room cost and make the floor above.</p>
+                <h3>Furniture list</h3>
+                {floorRooms.length > 0 ? (
+                  <>
+                    <p className="small">To add furniture, select a room:</p>
+                    <div className="row wrap">
+                      {floorRooms.map((r) => (
+                        <button key={r.id} onClick={() => setSelectedId(r.id)}>
+                          {roomName(r)}
+                          <span className="muted small"> ({Object.values(r.furniture).reduce((a, b) => a + b, 0)})</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="small">Place a room on the plot first. Then select it to add furniture to it.</p>
+                )}
+                <FurnitureBrowser furniture={data.furniture} prices={data.prices} level={plan.level} tall />
+                <details className="small help">
+                  <summary>How to use</summary>
+                  <ol>
+                    <li>Set your Construction level at the top.</li>
+                    <li>Pick a room on the left and click the plot to place it. Drag a room to move it. R rotates.</li>
+                    <li>Click a room to add furniture, stairs and a floor style.</li>
+                    <li>Open “Shopping list” to see all materials, GE costs and the total gold.</li>
+                  </ol>
+                  <p className="muted">The plot is 48×48 tiles. Separate rooms must be at least 2 tiles apart. Stairs double the room cost and make the floor above.</p>
+                </details>
               </div>
             )}
           </aside>
         </main>
       ) : (
         <main className="list-view">
-          <ShoppingListView list={list} level={plan.level} priceDate={priceDate} />
+          <ShoppingListView list={list} plan={plan} byName={data.byName} prices={data.prices} level={plan.level} priceDate={priceDate} />
         </main>
       )}
 
