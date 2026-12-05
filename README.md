@@ -23,6 +23,10 @@ The site syncs live from the wiki in the browser (prices every 3 hours, furnitur
 
 ## Run locally
 
+On Windows: double-click `Start RS3 House Planner.bat`. The first start installs the packages and gets the wiki data, then the planner opens in your browser. Double-click `Create desktop shortcut.bat` one time to put a shortcut on your desktop.
+
+By hand:
+
 You need Node.js 20 or newer.
 
 ```sh
