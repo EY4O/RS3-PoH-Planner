@@ -1,0 +1,380 @@
+import {
+  FLOOR_LEVELS,
+  FLOOR_NAMES,
+  FLOOR_STYLE_BY_ID,
+  FURNITURE_LIMITS,
+  PLOT_SIZE,
+  ROOM_BY_ID,
+  ROOM_LIMITS,
+  STAIRS_LEVEL,
+  levelForCount,
+  type RoomType,
+} from '../data/rooms'
+import type { Furniture } from '../data/wiki'
+
+export type Rotation = 0 | 90 | 180 | 270
+
+export interface PlacedRoom {
+  id: string
+  type: string
+  floor: number
+  x: number
+  y: number
+  rot: Rotation
+  stairs: boolean
+  floorStyle: string
+  label?: string
+  /** furniture name -> count */
+  furniture: Record<string, number>
+}
+
+export interface Plan {
+  version: 1
+  name: string
+  level: number
+  rooms: PlacedRoom[]
+}
+
+export function emptyPlan(): Plan {
+  return { version: 1, name: 'My dream house', level: 99, rooms: [] }
+}
+
+export function roomSize(type: RoomType, rot: Rotation): { w: number; h: number } {
+  return rot === 90 || rot === 270 ? { w: type.h, h: type.w } : { w: type.w, h: type.h }
+}
+
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export function roomRect(r: PlacedRoom): Rect {
+  const t = ROOM_BY_ID[r.type]
+  const { w, h } = roomSize(t, r.rot)
+  return { x: r.x, y: r.y, w, h }
+}
+
+export function overlaps(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/** Gap in tiles between two rects that do not overlap (0 = they touch). */
+export function gap(a: Rect, b: Rect): { dx: number; dy: number } {
+  const dx = Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w))
+  const dy = Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h))
+  return { dx, dy }
+}
+
+/** Rooms that share a wall (touch along an edge of length > 0). */
+export function adjoins(a: Rect, b: Rect): boolean {
+  const { dx, dy } = gap(a, b)
+  if (dx === 0 && dy === 0 && !overlaps(a, b)) {
+    const xOverlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
+    const yOverlap = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+    return xOverlap > 0 || yOverlap > 0
+  }
+  return false
+}
+
+export function inPlot(r: Rect): boolean {
+  return r.x >= 0 && r.y >= 0 && r.x + r.w <= PLOT_SIZE && r.y + r.h <= PLOT_SIZE
+}
+
+export type Severity = 'error' | 'warning'
+
+export interface Issue {
+  severity: Severity
+  message: string
+  roomId?: string
+}
+
+/** Problems with room placement that the game would not allow. */
+export function placementIssues(plan: Plan): Issue[] {
+  const issues: Issue[] = []
+  const rooms = plan.rooms
+  for (let i = 0; i < rooms.length; i++) {
+    const a = rooms[i]
+    const ra = roomRect(a)
+    const nameA = roomName(a)
+    if (!inPlot(ra)) issues.push({ severity: 'error', roomId: a.id, message: `${nameA} is outside the 48×48 plot.` })
+    for (let j = i + 1; j < rooms.length; j++) {
+      const b = rooms[j]
+      if (b.floor !== a.floor) continue
+      const rb = roomRect(b)
+      if (overlaps(ra, rb)) {
+        issues.push({ severity: 'error', roomId: a.id, message: `${nameA} overlaps ${roomName(b)}.` })
+        continue
+      }
+      const { dx, dy } = gap(ra, rb)
+      const d = Math.max(dx, dy)
+      if (d === 0 && !adjoins(ra, rb)) {
+        issues.push({ severity: 'error', roomId: a.id, message: `${nameA} and ${roomName(b)} touch only at a corner. Separate rooms must be at least 2 tiles apart.` })
+      } else if (d > 0 && d < 2) {
+        issues.push({ severity: 'error', roomId: a.id, message: `${nameA} and ${roomName(b)} are ${d} tile apart. Separate rooms must be at least 2 tiles apart.` })
+      }
+    }
+  }
+
+  for (const floor of [1, 2]) {
+    const upper = rooms.filter((r) => r.floor === floor)
+    if (upper.length === 0) continue
+    const below = rooms.filter((r) => r.floor === floor - 1)
+    if (!below.some((r) => r.stairs)) {
+      issues.push({ severity: 'error', message: `${FLOOR_NAMES[floor]} has rooms, but no room on the ${FLOOR_NAMES[floor - 1].toLowerCase()} has stairs.` })
+    }
+    for (const r of upper) {
+      const rr = roomRect(r)
+      if (floor === 2) {
+        const same = below.some((b) => b.type === r.type && b.x === r.x && b.y === r.y && b.rot === r.rot)
+        if (!same) issues.push({ severity: 'error', roomId: r.id, message: `${roomName(r)}: on the second floor, a room must be directly on top of the same room type.` })
+      } else {
+        const supported = below.some((b) => overlaps(roomRect(b), rr)) || upper.some((o) => o !== r && adjoins(roomRect(o), rr))
+        if (!supported) issues.push({ severity: 'warning', roomId: r.id, message: `${roomName(r)} has no room below and no adjoining room on its floor.` })
+      }
+    }
+    for (const r of below.filter((b) => b.stairs)) {
+      const above = upper.some((u) => overlaps(roomRect(u), roomRect(r)))
+      if (!above) issues.push({ severity: 'warning', roomId: r.id, message: `${roomName(r)} has stairs, but no room above it on the ${FLOOR_NAMES[floor].toLowerCase()}.` })
+    }
+  }
+  for (const r of rooms) {
+    if (r.floor === 2 && r.stairs) issues.push({ severity: 'error', roomId: r.id, message: `${roomName(r)}: the second floor is the top floor, so it cannot have stairs up.` })
+  }
+  return issues
+}
+
+export function roomName(r: PlacedRoom): string {
+  return r.label?.trim() || ROOM_BY_ID[r.type]?.name || r.type
+}
+
+export interface Requirement {
+  level: number
+  reason: string
+}
+
+export interface MaterialLine {
+  name: string
+  qty: number
+  unitPrice: number | null
+  total: number | null
+}
+
+export interface ShoppingList {
+  roomCoins: number
+  floorStyleCoins: number
+  /** Coins that are a material of furniture (for example Gold sink). */
+  furnitureCoins: number
+  materials: MaterialLine[]
+  materialGeTotal: number
+  /** Materials with no GE price (untradeable, store items, quest rewards...). */
+  noPrice: MaterialLine[]
+  /** Furniture that is made from other furniture: the base piece also gets built. */
+  subBuilds: { name: string; qty: number }[]
+  plans: { furniture: string; plans: string; price: number | null }[]
+  unknownFurniture: string[]
+  totalGold: number
+  xp: number
+  roomCount: number
+  furnitureCount: number
+  requirements: Requirement[]
+  highestLevel: number
+}
+
+/**
+ * Build the full shopping list. Furniture that uses another furniture piece as a
+ * material (for example Fancy jewellery box needs a Basic jewellery box) is expanded,
+ * so you see the base materials you must buy.
+ */
+export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, prices: Record<string, number>): ShoppingList {
+  const reqs: Requirement[] = []
+  let roomCoins = 0
+  let floorStyleCoins = 0
+  const furnCounts = new Map<string, number>()
+
+  for (const r of plan.rooms) {
+    const t = ROOM_BY_ID[r.type]
+    if (!t) continue
+    roomCoins += t.price * (r.stairs ? 2 : 1)
+    reqs.push({ level: t.level, reason: `${t.name} room` })
+    if (r.stairs) reqs.push({ level: r.floor >= 1 ? FLOOR_LEVELS[2] : STAIRS_LEVEL, reason: 'Stairs' })
+    if (r.floor > 0) reqs.push({ level: FLOOR_LEVELS[r.floor], reason: FLOOR_NAMES[r.floor] })
+    const fs = FLOOR_STYLE_BY_ID[r.floorStyle]
+    if (fs) {
+      floorStyleCoins += fs.price
+      reqs.push({ level: fs.level, reason: `${fs.name} floor` })
+    }
+    for (const [name, n] of Object.entries(r.furniture)) {
+      if (n > 0) furnCounts.set(name, (furnCounts.get(name) ?? 0) + n)
+    }
+  }
+
+  const roomCount = plan.rooms.length
+  const furnitureCount = [...furnCounts.values()].reduce((a, b) => a + b, 0)
+  const roomLvl = levelForCount(ROOM_LIMITS, roomCount)
+  const furnLvl = levelForCount(FURNITURE_LIMITS, furnitureCount)
+  if (roomCount > 0) reqs.push({ level: roomLvl ?? Infinity, reason: `${roomCount} rooms (room limit)` })
+  if (furnitureCount > 0) reqs.push({ level: furnLvl ?? Infinity, reason: `${furnitureCount} furniture pieces (furniture limit)` })
+
+  const matQty = new Map<string, number>()
+  const subBuilds = new Map<string, number>()
+  const plans = new Map<string, string>()
+  const unknown: string[] = []
+  let xp = 0
+
+  const build = (name: string, qty: number, depth: number, top: boolean) => {
+    const f = furniture.get(name)
+    if (!f) {
+      if (top) unknown.push(name)
+      return
+    }
+    if (!top) subBuilds.set(name, (subBuilds.get(name) ?? 0) + qty)
+    xp += (f.xp ?? 0) * qty
+    if (f.level != null) reqs.push({ level: f.level, reason: f.name })
+    if (f.plans) plans.set(f.name, f.plans)
+    for (const m of f.materials) {
+      if (depth < 4 && m.name !== name && furniture.has(m.name) && !(m.name in prices)) {
+        build(m.name, m.qty * qty, depth + 1, false)
+      } else {
+        matQty.set(m.name, (matQty.get(m.name) ?? 0) + m.qty * qty)
+      }
+    }
+  }
+  for (const [name, n] of furnCounts) build(name, n, 0, true)
+
+  const furnitureCoins = matQty.get('Coins') ?? 0
+  matQty.delete('Coins')
+
+  const materials: MaterialLine[] = []
+  const noPrice: MaterialLine[] = []
+  let materialGeTotal = 0
+  for (const [name, qty] of [...matQty].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const unit = name in prices ? prices[name] : null
+    const line: MaterialLine = { name, qty, unitPrice: unit, total: unit == null ? null : unit * qty }
+    if (unit == null) noPrice.push(line)
+    else {
+      materials.push(line)
+      materialGeTotal += line.total!
+    }
+  }
+  materials.sort((a, b) => (b.total ?? 0) - (a.total ?? 0))
+
+  const maxReq = reqs.reduce((m, r) => (r.level > m.level ? r : m), { level: 1, reason: '' })
+  const sortedReqs = reqs.filter((r) => r.level > 1).sort((a, b) => b.level - a.level)
+  const uniqueReqs: Requirement[] = []
+  const seenReason = new Set<string>()
+  for (const r of sortedReqs) {
+    if (seenReason.has(r.reason)) continue
+    seenReason.add(r.reason)
+    uniqueReqs.push(r)
+  }
+
+  return {
+    roomCoins,
+    floorStyleCoins,
+    furnitureCoins,
+    materials,
+    materialGeTotal,
+    noPrice,
+    subBuilds: [...subBuilds].map(([name, qty]) => ({ name, qty })).sort((a, b) => a.name.localeCompare(b.name)),
+    plans: [...plans]
+      .map(([f, p]) => ({ furniture: f, plans: p, price: p in prices ? prices[p] : null }))
+      .sort((a, b) => a.furniture.localeCompare(b.furniture)),
+    unknownFurniture: unknown,
+    totalGold: roomCoins + floorStyleCoins + furnitureCoins + materialGeTotal,
+    xp,
+    roomCount,
+    furnitureCount,
+    requirements: uniqueReqs,
+    highestLevel: maxReq.level,
+  }
+}
+
+export function formatGp(n: number): string {
+  return Math.round(n).toLocaleString('en-GB')
+}
+
+export function shortGp(n: number): string {
+  const abs = Math.abs(n)
+  if (abs >= 1e9) return `${(n / 1e9).toFixed(2)}B`
+  if (abs >= 1e6) return `${(n / 1e6).toFixed(2)}M`
+  if (abs >= 1e4) return `${(n / 1e3).toFixed(1)}K`
+  return formatGp(n)
+}
+
+/** Plan <-> URL-safe string for share links. */
+export function encodePlan(plan: Plan): string {
+  const json = JSON.stringify(plan)
+  const bytes = new TextEncoder().encode(json)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export function decodePlan(s: string): Plan | null {
+  try {
+    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'))
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+    return sanitizePlan(JSON.parse(new TextDecoder().decode(bytes)))
+  } catch {
+    return null
+  }
+}
+
+export function sanitizePlan(v: unknown): Plan | null {
+  if (!v || typeof v !== 'object') return null
+  const p = v as Partial<Plan>
+  if (!Array.isArray(p.rooms)) return null
+  const rooms: PlacedRoom[] = []
+  for (const r of p.rooms as Partial<PlacedRoom>[]) {
+    if (!r || typeof r.type !== 'string' || !ROOM_BY_ID[r.type]) continue
+    const furniture: Record<string, number> = {}
+    if (r.furniture && typeof r.furniture === 'object') {
+      for (const [k, n] of Object.entries(r.furniture)) {
+        const c = Math.floor(Number(n))
+        if (c > 0) furniture[k] = Math.min(c, 999)
+      }
+    }
+    rooms.push({
+      id: typeof r.id === 'string' ? r.id : newId(),
+      type: r.type,
+      floor: clampInt(r.floor, 0, 2),
+      x: clampInt(r.x, -16, PLOT_SIZE),
+      y: clampInt(r.y, -16, PLOT_SIZE),
+      rot: ([0, 90, 180, 270].includes(Number(r.rot)) ? Number(r.rot) : 0) as Rotation,
+      stairs: !!r.stairs,
+      floorStyle: typeof r.floorStyle === 'string' && FLOOR_STYLE_BY_ID[r.floorStyle] ? r.floorStyle : 'wood',
+      label: typeof r.label === 'string' ? r.label.slice(0, 40) : undefined,
+      furniture,
+    })
+  }
+  return {
+    version: 1,
+    name: typeof p.name === 'string' ? p.name.slice(0, 60) : 'My dream house',
+    level: clampInt(p.level, 1, 120),
+    rooms,
+  }
+}
+
+function clampInt(v: unknown, min: number, max: number): number {
+  const n = Math.round(Number(v))
+  if (!Number.isFinite(n)) return min
+  return Math.max(min, Math.min(max, n))
+}
+
+export function newId(): string {
+  return Math.random().toString(36).slice(2, 10)
+}
+
+/** GE cost of one piece (materials with a GE price, plus coins). */
+export function pieceCost(f: Furniture, prices: Record<string, number>): { gp: number; complete: boolean } {
+  let gp = 0
+  let complete = true
+  for (const m of f.materials) {
+    if (m.name === 'Coins') gp += m.qty
+    else if (m.name in prices) gp += prices[m.name] * m.qty
+    else complete = false
+  }
+  return { gp, complete }
+}
