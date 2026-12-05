@@ -8,6 +8,8 @@ import { shapePoints } from '../lib/shapes'
 import { roomDoors, rotatePoint } from '../lib/walls'
 
 interface Props {
+  /** Theme id: the sky and ground colours follow it. */
+  theme: string
   plan: Plan
   floor: number
   allFloors: boolean
@@ -114,7 +116,7 @@ function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THRE
   }
 }
 
-export default function View3D({ plan, floor, allFloors, sizeOf, selection, byCategory, onSelect }: Props) {
+export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, byCategory, onSelect }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const ctx = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; house: THREE.Group } | null>(null)
   const onSelectRef = useRef(onSelect)
@@ -152,6 +154,7 @@ export default function View3D({ plan, floor, allFloors, sizeOf, selection, byCa
     scene.add(sun, sun.target)
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(PLOT_SIZE, PLOT_SIZE), new THREE.MeshStandardMaterial({ color: 0x4f7a3a }))
+    ground.name = 'ground'
     ground.rotation.x = -Math.PI / 2
     ground.position.set(PLOT_SIZE / 2, 0, PLOT_SIZE / 2)
     ground.receiveShadow = true
@@ -213,6 +216,18 @@ export default function View3D({ plan, floor, allFloors, sizeOf, selection, byCa
       ctx.current = null
     }
   }, [])
+
+  // Sky and ground follow the theme colours (CSS variables --sky and --ground-3d).
+  useEffect(() => {
+    const c = ctx.current
+    if (!c) return
+    const css = getComputedStyle(document.documentElement)
+    const sky = new THREE.Color(css.getPropertyValue('--sky').trim() || '#1d2230')
+    c.scene.background = sky
+    if (c.scene.fog) (c.scene.fog as THREE.Fog).color = sky
+    const ground = c.scene.getObjectByName('ground') as THREE.Mesh | undefined
+    if (ground) (ground.material as THREE.MeshStandardMaterial).color = new THREE.Color(css.getPropertyValue('--ground-3d').trim() || '#4f7a3a')
+  }, [theme])
 
   // Rebuild the house when the plan changes.
   useEffect(() => {

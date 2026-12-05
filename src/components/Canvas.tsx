@@ -16,6 +16,8 @@ interface Props {
   bad: Set<string>
   warn: Set<string>
   placing: Placing
+  pictures: boolean
+  labels: boolean
   camera: Camera | null
   onCamera: (c: Camera) => void
   onSize: (w: number, h: number) => void
@@ -470,7 +472,7 @@ export default function Canvas(props: Props) {
     >
       <svg
         ref={svgRef}
-        className={`canvas ${placing ? 'is-placing' : ''} ${gesture === 'pan' ? 'is-panning' : ''} ${lod}`}
+        className={`canvas ${props.labels ? '' : 'no-labels'} ${placing ? 'is-placing' : ''} ${gesture === 'pan' ? 'is-panning' : ''} ${lod}`}
         viewBox={`${vx} ${vy} ${vw} ${vh}`}
         width={box.w}
         height={box.h}
@@ -510,7 +512,7 @@ export default function Canvas(props: Props) {
             const { w, h } = pieceSize(fp, q.rot)
             return (
               <g key={q.id} data-menu-id={q.id}>
-                <PieceView piece={q} w={w} h={h} overlay={fp.overlay} wall={fp.wall} selected={selection.has(q.id)} state={stateOf(q.id)} broken={broken.has(q.name)} onDown={stableDown} onBroken={onBroken} onHover={onHover} />
+                <PieceView piece={q} w={w} h={h} overlay={fp.overlay} wall={fp.wall} selected={selection.has(q.id)} state={stateOf(q.id)} broken={!props.pictures || broken.has(q.name)} onDown={stableDown} onBroken={onBroken} onHover={onHover} />
               </g>
             )
           })}

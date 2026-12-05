@@ -1,10 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Canvas from './components/Canvas'
 import { fitCamera, zoomCamera, type Camera, type Placing } from './lib/camera'
 import Catalog from './components/Catalog'
 import ContextMenu, { type MenuItem } from './components/ContextMenu'
 import CostDrawer, { type Scope } from './components/CostDrawer'
 import HelpOverlay from './components/HelpOverlay'
+import SettingsPanel from './components/SettingsPanel'
+import { clearWikiCache, loadSettings, saveSettings, type Settings } from './lib/settings'
 import PiecePanel from './components/PiecePanel'
 import RoomPanel from './components/RoomPanel'
 import TopBar from './components/TopBar'
@@ -44,7 +46,9 @@ export default function App() {
   const [canvasSize, setCanvasSize] = useState({ w: 800, h: 600 })
   const [mode, setMode] = useState<'2d' | '3d'>('2d')
   const [allFloors3d, setAllFloors3d] = useState(true)
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [settings, setSettings] = useState<Settings>(loadSettings)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(() => settings.costOpen)
   const [drawerExpanded, setDrawerExpanded] = useState(false)
   const [drawerTab, setDrawerTab] = useState<'cost' | 'issues'>('cost')
   const [scope, setScope] = useState<Scope>({ kind: 'house' })
@@ -53,6 +57,13 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [panels, setPanels] = useState(() => ({ left: window.innerWidth > 900, right: window.innerWidth > 900 }))
   const hoverId = useRef<string | null>(null)
+
+  // A layout effect, so the theme is set before the 3D view reads its colours.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = settings.theme
+    saveSettings(settings)
+  }, [settings])
+  const changeSettings = (patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch }))
 
   // On a narrow screen the side panels float over the plot, so close them when the window gets narrow.
   useEffect(() => {
@@ -474,6 +485,7 @@ export default function App() {
         return
       } else if (e.key === 'Escape') {
         if (menu) setMenu(null)
+        else if (settingsOpen) setSettingsOpen(false)
         else if (help) setHelp(false)
         else if (dragBase.current) {
           dragCancelled.current = true
@@ -660,6 +672,7 @@ export default function App() {
         onExport={exportPlan}
         onShare={share}
         onHelp={() => setHelp(true)}
+        onSettings={() => setSettingsOpen(true)}
         onResync={resync}
       />
 
@@ -768,6 +781,8 @@ export default function App() {
               bad={bad}
               warn={warn}
               placing={placing}
+              pictures={settings.pictures}
+              labels={settings.labels}
               camera={cam}
               onCamera={setCamera}
               onSize={(w, h) => setCanvasSize({ w, h })}
@@ -783,7 +798,7 @@ export default function App() {
             />
           ) : (
             <Suspense fallback={<div className="view3d loading">Loading the 3D view…</div>}>
-              <View3D plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} byCategory={byCategory} onSelect={(id) => setSelArr(id ? [id] : [])} />
+              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} byCategory={byCategory} onSelect={(id) => setSelArr(id ? [id] : [])} />
             </Suspense>
           )}
           {placing && (
@@ -848,6 +863,22 @@ export default function App() {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
+      {settingsOpen && (
+        <SettingsPanel
+          settings={settings}
+          onChange={changeSettings}
+          onClose={() => setSettingsOpen(false)}
+          onResync={() => {
+            resync()
+            setToast('Syncing with the RuneScape Wiki…')
+          }}
+          onClearCache={() => {
+            clearWikiCache()
+            location.reload()
+          }}
+          dataText={`${data.furniture.length} furniture pieces and ${Object.keys(data.prices).length} GE prices. Prices from ${priceDate}.${data.error ? ` ${data.error}` : ''}`}
+        />
+      )}
       {toast && (
         <div className="toast" role="status">
           {toast}
