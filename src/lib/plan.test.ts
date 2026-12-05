@@ -60,12 +60,14 @@ describe('shoppingList', () => {
 })
 
 describe('placementIssues', () => {
-  it('allows adjoining rooms and flags overlap, small gaps and corner touch', () => {
+  it('allows adjoining rooms and flags overlap and small gaps', () => {
     expect(placementIssues(plan([room({}), room({ x: 8 })]))).toEqual([])
     expect(placementIssues(plan([room({}), room({ x: 10 })]))).toEqual([])
     expect(placementIssues(plan([room({}), room({ x: 4 })]))[0].message).toMatch(/overlaps/)
     expect(placementIssues(plan([room({}), room({ x: 9 })]))[0].message).toMatch(/1 tile apart/)
-    expect(placementIssues(plan([room({}), room({ x: 8, y: 8 })]))[0].message).toMatch(/corner/)
+    // Rooms that touch only at a corner (as in a 2×2 block of rooms) are allowed.
+    expect(placementIssues(plan([room({}), room({ x: 8, y: 8 })]))).toEqual([])
+    expect(placementIssues(plan([room({}), room({ x: 9, y: 8 })]))[0].ids).toHaveLength(2)
     expect(placementIssues(plan([room({ x: 44 })]))[0].message).toMatch(/outside/)
   })
 

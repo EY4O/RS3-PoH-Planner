@@ -1,26 +1,31 @@
-import type { RoomShape } from '../data/rooms'
+import type { Door, RoomShape } from '../data/rooms'
 
-/** SVG path of a room shape, in tiles, before rotation, with top-left at (0,0). */
-export function shapePath(shape: RoomShape, w: number, h: number): string {
+/** Outline of a room shape as points, in tiles, before rotation, with top-left at (0,0). Clockwise. */
+export function shapePoints(shape: RoomShape, w: number, h: number): [number, number][] {
   switch (shape) {
     case 'cross':
-      return 'M2,0 H6 V2 H8 V6 H6 V8 H2 V6 H0 V2 H2 Z'
+      return [[2, 0], [6, 0], [6, 2], [8, 2], [8, 6], [6, 6], [6, 8], [2, 8], [2, 6], [0, 6], [0, 2], [2, 2]]
     case 'corner':
-      return 'M0,0 H8 V4 H4 V8 H0 Z'
+      return [[0, 0], [8, 0], [8, 4], [4, 4], [4, 8], [0, 8]]
     case 't':
-      return 'M0,0 H8 V4 H6 V8 H2 V4 H0 Z'
+      return [[0, 0], [8, 0], [8, 4], [6, 4], [6, 8], [2, 8], [2, 4], [0, 4]]
     case 'octagon':
-      return 'M1.5,0 H6.5 L8,1.5 V6.5 L6.5,8 H1.5 L0,6.5 V1.5 Z'
+      return [[1.5, 0], [6.5, 0], [8, 1.5], [8, 6.5], [6.5, 8], [1.5, 8], [0, 6.5], [0, 1.5]]
     case 'end-rounded':
-      return 'M0,8 V3 L3,0 H5 L8,3 V8 Z'
+      return [[3, 0], [5, 0], [8, 3], [8, 8], [0, 8], [0, 3]]
     case 'corner-rounded':
-      return 'M3,0 H8 V8 H0 V3 Z'
+      return [[3, 0], [8, 0], [8, 8], [0, 8], [0, 3]]
     default:
-      return `M0,0 H${w} V${h} H0 Z`
+      return [[0, 0], [w, 0], [w, h], [0, h]]
   }
 }
 
+/** SVG path of a room shape, in tiles, before rotation, with top-left at (0,0). */
+export function shapePath(shape: RoomShape, w: number, h: number): string {
+  return 'M' + shapePoints(shape, w, h).map(([x, y]) => `${x},${y}`).join(' L') + ' Z'
+}
+
 /** SVG path of the door marks of a room, in the same space as shapePath. */
-export function doorsPath(doors: [number, number, 'h' | 'v'][]): string {
+export function doorsPath(doors: Door[]): string {
   return doors.map(([x, y, o]) => (o === 'h' ? `M${x - 1},${y} H${x + 1}` : `M${x},${y - 1} V${y + 1}`)).join(' ')
 }

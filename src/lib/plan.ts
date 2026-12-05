@@ -14,6 +14,9 @@ import type { Furniture } from '../data/wiki'
 
 export type Rotation = 0 | 90 | 180 | 270
 
+/** What a door mark on a room edge is: an open doorway, a wall with a window, or a solid wall. */
+export type WallKind = 'door' | 'window' | 'wall'
+
 export interface PlacedRoom {
   id: string
   type: string
@@ -24,6 +27,8 @@ export interface PlacedRoom {
   stairs: boolean
   floorStyle: string
   label?: string
+  /** Door mark index (see RoomType.doors) -> kind. Missing = doorway. */
+  walls?: Record<number, WallKind>
 }
 
 /** One furniture piece placed on the plot. x, y are plot tiles (top-left of the rotated footprint). */
@@ -46,10 +51,12 @@ export interface Plan {
   pieces: Piece[]
   /** Custom furniture sizes set by the player: name -> [w, h]. */
   sizes: Record<string, [number, number]>
+  /** Shopping list: how many of each item the player already has. */
+  have: Record<string, number>
 }
 
 export function emptyPlan(): Plan {
-  return { version: 2, name: 'My dream house', level: 99, rooms: [], pieces: [], sizes: {} }
+  return { version: 2, name: 'My dream house', level: 99, rooms: [], pieces: [], sizes: {}, have: {} }
 }
 
 /** Furniture name -> count, for one room (or outdoors when roomId is null). */
@@ -107,8 +114,9 @@ export type Severity = 'error' | 'warning'
 export interface Issue {
   severity: Severity
   message: string
-  roomId?: string
-  pieceId?: string
+  /** Rooms and pieces the issue is about (all get marked on the grid). */
+  ids: string[]
+  floor?: number
 }
 
 /** Problems with room placement that the game would not allow. */
@@ -119,21 +127,20 @@ export function placementIssues(plan: Plan): Issue[] {
     const a = rooms[i]
     const ra = roomRect(a)
     const nameA = roomName(a)
-    if (!inPlot(ra)) issues.push({ severity: 'error', roomId: a.id, message: `${nameA} is outside the 48×48 plot.` })
+    if (!inPlot(ra)) issues.push({ severity: 'error', ids: [a.id], floor: a.floor, message: `${nameA} is outside the 48×48 plot.` })
     for (let j = i + 1; j < rooms.length; j++) {
       const b = rooms[j]
       if (b.floor !== a.floor) continue
       const rb = roomRect(b)
       if (overlaps(ra, rb)) {
-        issues.push({ severity: 'error', roomId: a.id, message: `${nameA} overlaps ${roomName(b)}.` })
+        issues.push({ severity: 'error', ids: [a.id, b.id], floor: a.floor, message: `${nameA} overlaps ${roomName(b)}.` })
         continue
       }
       const { dx, dy } = gap(ra, rb)
       const d = Math.max(dx, dy)
-      if (d === 0 && !adjoins(ra, rb)) {
-        issues.push({ severity: 'error', roomId: a.id, message: `${nameA} and ${roomName(b)} touch only at a corner. Separate rooms must be at least 2 tiles apart.` })
-      } else if (d > 0 && d < 2) {
-        issues.push({ severity: 'error', roomId: a.id, message: `${nameA} and ${roomName(b)} are ${d} tile apart. Separate rooms must be at least 2 tiles apart.` })
+      // Touching rooms (also only at a corner, as in a 2×2 block) are fine. A gap must be 2 tiles or more.
+      if (d > 0 && d < 2) {
+        issues.push({ severity: 'error', ids: [a.id, b.id], floor: a.floor, message: `${nameA} and ${roomName(b)} are 1 tile apart. Separate rooms must be at least 2 tiles apart.` })
       }
     }
   }
@@ -143,27 +150,40 @@ export function placementIssues(plan: Plan): Issue[] {
     if (upper.length === 0) continue
     const below = rooms.filter((r) => r.floor === floor - 1)
     if (!below.some((r) => r.stairs)) {
-      issues.push({ severity: 'error', message: `${FLOOR_NAMES[floor]} has rooms, but no room on the ${FLOOR_NAMES[floor - 1].toLowerCase()} has stairs.` })
+      issues.push({ severity: 'error', ids: upper.map((r) => r.id), floor, message: `${FLOOR_NAMES[floor]} has rooms, but no room on the ${FLOOR_NAMES[floor - 1].toLowerCase()} has stairs.` })
     }
     for (const r of upper) {
       const rr = roomRect(r)
       if (floor === 2) {
         const same = below.some((b) => b.type === r.type && b.x === r.x && b.y === r.y && b.rot === r.rot)
-        if (!same) issues.push({ severity: 'error', roomId: r.id, message: `${roomName(r)}: on the second floor, a room must be directly on top of the same room type.` })
+        if (!same) issues.push({ severity: 'error', ids: [r.id], floor, message: `${roomName(r)}: on the second floor, a room must be directly on top of the same room type.` })
       } else {
         const supported = below.some((b) => overlaps(roomRect(b), rr)) || upper.some((o) => o !== r && adjoins(roomRect(o), rr))
-        if (!supported) issues.push({ severity: 'warning', roomId: r.id, message: `${roomName(r)} has no room below and no adjoining room on its floor.` })
+        if (!supported) issues.push({ severity: 'warning', ids: [r.id], floor, message: `${roomName(r)} has no room below and no adjoining room on its floor.` })
       }
     }
     for (const r of below.filter((b) => b.stairs)) {
       const above = upper.some((u) => overlaps(roomRect(u), roomRect(r)))
-      if (!above) issues.push({ severity: 'warning', roomId: r.id, message: `${roomName(r)} has stairs, but no room above it on the ${FLOOR_NAMES[floor].toLowerCase()}.` })
+      if (!above) issues.push({ severity: 'warning', ids: [r.id], floor: r.floor, message: `${roomName(r)} has stairs, but no room above it on the ${FLOOR_NAMES[floor].toLowerCase()}.` })
     }
   }
   for (const r of rooms) {
-    if (r.floor === 2 && r.stairs) issues.push({ severity: 'error', roomId: r.id, message: `${roomName(r)}: the second floor is the top floor, so it cannot have stairs up.` })
+    if (r.floor === 2 && r.stairs) issues.push({ severity: 'error', ids: [r.id], floor: 2, message: `${roomName(r)}: the second floor is the top floor, so it cannot have stairs up.` })
   }
   return issues
+}
+
+/** Rooms on the floors above that sit exactly on this room (they move with it). */
+export function stackedAbove(plan: Plan, room: PlacedRoom): PlacedRoom[] {
+  const out: PlacedRoom[] = []
+  let cur = room
+  for (;;) {
+    const up = plan.rooms.find((r) => r.floor === cur.floor + 1 && r.x === cur.x && r.y === cur.y && r.type === cur.type && r.rot === cur.rot)
+    if (!up) break
+    out.push(up)
+    cur = up
+  }
+  return out
 }
 
 export function roomName(r: PlacedRoom): string {
@@ -194,6 +214,8 @@ export interface ShoppingList {
   /** Furniture that is made from other furniture: the base piece also gets built. */
   subBuilds: { name: string; qty: number }[]
   plans: { furniture: string; plans: string; price: number | null }[]
+  /** GE cost of the plans that you can buy (each plans item is needed once). */
+  planCoins: number
   unknownFurniture: string[]
   totalGold: number
   xp: number
@@ -262,6 +284,8 @@ export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, pric
   }
   for (const [name, n] of furnCounts) build(name, n, 0, true)
 
+  let planCoins = 0
+  for (const p of plans.values()) if (p in prices) planCoins += prices[p]
   const furnitureCoins = matQty.get('Coins') ?? 0
   matQty.delete('Coins')
 
@@ -301,7 +325,8 @@ export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, pric
       .map(([f, p]) => ({ furniture: f, plans: p, price: p in prices ? prices[p] : null }))
       .sort((a, b) => a.furniture.localeCompare(b.furniture)),
     unknownFurniture: unknown,
-    totalGold: roomCoins + floorStyleCoins + furnitureCoins + materialGeTotal,
+    planCoins,
+    totalGold: roomCoins + floorStyleCoins + furnitureCoins + materialGeTotal + planCoins,
     xp,
     roomCount,
     furnitureCount,
@@ -360,6 +385,7 @@ export function sanitizePlan(v: unknown): Plan | null {
       stairs: !!r.stairs,
       floorStyle: typeof r.floorStyle === 'string' && FLOOR_STYLE_BY_ID[r.floorStyle] ? r.floorStyle : 'wood',
       label: typeof r.label === 'string' ? r.label.slice(0, 40) : undefined,
+      walls: sanitizeWalls(r.walls),
     }
     rooms.push(room)
     // Version 1 plans kept furniture counts per room: turn them into pieces at the room corner.
@@ -391,14 +417,32 @@ export function sanitizePlan(v: unknown): Plan | null {
       if (Array.isArray(v)) sizes[k] = [clampInt(v[0], 1, 16), clampInt(v[1], 1, 16)]
     }
   }
+  const have: Record<string, number> = {}
+  const rawHave = (p as { have?: unknown }).have
+  if (rawHave && typeof rawHave === 'object') {
+    for (const [k, v] of Object.entries(rawHave)) {
+      const n = Math.floor(Number(v))
+      if (n > 0) have[k] = Math.min(n, 1e12)
+    }
+  }
   return {
     version: 2,
     name: typeof p.name === 'string' ? p.name.slice(0, 60) : 'My dream house',
-    level: clampInt(p.level, 1, 120),
+    level: p.level == null ? 99 : clampInt(p.level, 1, 120),
     rooms,
     pieces: pieces.slice(0, 2000),
     sizes,
+    have,
   }
+}
+
+function sanitizeWalls(v: unknown): Record<number, WallKind> | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const out: Record<number, WallKind> = {}
+  for (const [k, w] of Object.entries(v)) {
+    if (w === 'window' || w === 'wall' || w === 'door') out[Number(k)] = w
+  }
+  return Object.keys(out).length ? out : undefined
 }
 
 function clampInt(v: unknown, min: number, max: number): number {

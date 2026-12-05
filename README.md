@@ -4,12 +4,17 @@ Plan your RuneScape 3 player-owned house (after the July 2026 rework): place roo
 
 ## Features
 
-- Room grid with all 12 room shapes, rotation, drag to move, stairs (×2 cost) and floor styles.
-- Ground, first and second floor, with the floor rules from the wiki.
-- Warnings for overlap, rooms closer than 2 tiles, rooms outside the plot, missing stairs, and room, furniture and floor limits for your Construction level.
-- Searchable list of all furniture from the RuneScape Wiki, with level, materials and cost.
-- Shopping list: materials, GE price each, totals, room coins, floor style coins, total gold, highest level needed, Construction XP, plans needed, and items with no GE price. Download as CSV.
-- Plans save in the browser. Share link, export and import.
+- Full-screen editor: catalog on the left, plot in the middle, details on the right, cost panel at the bottom.
+- All 12 room shapes with their doorway marks. Place by click or drag and drop, move, turn, duplicate, delete. Stairs (×2 cost) and floor styles.
+- Furniture pieces with a size on the plot: place, drag, turn, copy. Change the size of a piece if the estimate is wrong.
+- Zoom to the pointer (wheel or pinch), pan (drag the ground, middle-drag or Space-drag), Fit.
+- Undo and redo (a drag is one step). Multi-select (Shift-click, Shift-drag box), right-click menus, keyboard shortcuts (press ?).
+- Doorways: right-click a door mark to make it a window or a wall. Checks for doorways that do not line up, furniture that blocks a doorway and open doorways on upper floors.
+- Limits for your Construction level in the top bar (rooms, furniture, floors). Locked rooms and furniture are marked.
+- Cost panel: total gold, room coins, floor styles, GE materials, plans, highest level, XP. Cost for the whole house, one floor or one room. “I have” column. Copy, CSV and print.
+- Issues tab: click an issue to go to it.
+- Several saved plans, starter templates, short share links (a shared plan opens as a new plan), export and import.
+- 3D preview (three.js): walls with door gaps and windows, floors, stairs and furniture boxes.
 
 ## Data
 
