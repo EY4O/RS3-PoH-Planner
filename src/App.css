@@ -154,3 +154,10 @@ input[type='number'] { width: 5rem; }
 .piece-panel .piece-img { width: 48px; height: 48px; object-fit: contain; background: #0d0c0b; border-radius: 6px; padding: 4px; }
 .piece-title { font-weight: 700; font-size: 1rem; }
 .furn-list .link { text-align: left; }
+
+.grid-wrap { position: relative; max-width: 820px; }
+.zoom-controls { position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 4px; align-items: center; background: rgba(21, 18, 14, 0.85); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.zoom-controls button { padding: 0.15rem 0.55rem; }
+.zoom-pct { min-width: 3.2rem; text-align: center; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.grid.is-panning { cursor: grabbing; }
+.grid-hint { margin: 0.3rem 0 0; }
