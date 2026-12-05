@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Game cache files copied for the size export (never commit them)
+cache/

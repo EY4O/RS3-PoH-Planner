@@ -1,4 +1,4 @@
-import { emptyPlan, newId, sanitizePlan, type Plan } from './plan'
+import { newId, starterPlan, sanitizePlan, type Plan } from './plan'
 
 // Saved plans in the browser. One is "current"; each has its own undo history while open.
 
@@ -28,7 +28,7 @@ export function loadLibrary(): Library {
   } catch {
     // fall through
   }
-  let first = emptyPlan()
+  let first = starterPlan()
   try {
     const old = sanitizePlan(JSON.parse(localStorage.getItem(OLD_KEY) || 'null'))
     if (old) first = old
@@ -66,7 +66,7 @@ export function removePlan(lib: Library, id: string): Library {
   const plans = lib.plans.filter((p) => p.id !== id)
   if (plans.length === 0) {
     const nid = newId()
-    return { current: nid, plans: [{ id: nid, updated: Date.now(), plan: emptyPlan() }] }
+    return { current: nid, plans: [{ id: nid, updated: Date.now(), plan: starterPlan() }] }
   }
   return { current: lib.current === id ? plans[0].id : lib.current, plans }
 }

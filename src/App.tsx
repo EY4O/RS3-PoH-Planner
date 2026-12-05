@@ -15,7 +15,7 @@ import { useGameData } from './lib/data'
 import { addPlan, currentPlan, loadLibrary, putPlan, removePlan, saveLibrary, type Library } from './lib/library'
 import { addPieces, deleteSelection, duplicateSelection, moveSelection, placePiece, placeRoom, rotateSelection, scopePlan, setCount } from './lib/ops'
 import { makeSizeOf, pieceIssues, pieceRect, type SizeOf } from './lib/pieces'
-import { countsIn, emptyPlan, formatGp, placementIssues, roomName, roomRect, sanitizePlan, shoppingList, type Issue, type PlacedRoom, type Plan, type Rotation, type WallKind } from './lib/plan'
+import { countsIn, formatGp, starterPlan, placementIssues, roomName, roomRect, sanitizePlan, shoppingList, type Issue, type PlacedRoom, type Plan, type Rotation, type WallKind } from './lib/plan'
 import { decodeShare, encodeShare } from './lib/share'
 import { wallIssues } from './lib/walls'
 import { useHistory } from './state/history'
@@ -192,9 +192,10 @@ export default function App() {
   const floorsUsed = new Set(plan.rooms.map((r) => r.floor)).size
   const fit = fitCamera(canvasSize.w, canvasSize.h)
   // With no camera set, show the house (all floors) with some space around it, or the whole plot.
-  const hasRooms = plan.rooms.length > 0
+  const hasRooms = plan.rooms.length > 1
   const home = useMemo(() => {
-    if (!plan.rooms.length) return fit
+    // With one room or none (a new plan), show the whole plot as a frame of reference.
+    if (plan.rooms.length < 2) return fit
     const rs = plan.rooms.map(roomRect)
     const x0 = Math.max(-1, Math.min(...rs.map((r) => r.x)) - 6)
     const y0 = Math.max(-1, Math.min(...rs.map((r) => r.y)) - 6)
@@ -338,10 +339,10 @@ export default function App() {
   const switchPlan = (id: string) => openPlan(id, putPlan(lib, planId, plan))
   const newPlan = (templateId: string | null) => {
     const t = TEMPLATES.find((x) => x.id === templateId)
-    const p = t ? buildTemplate(t, sizeOf) : { ...emptyPlan(), level: plan.level }
+    const p = t ? buildTemplate(t, sizeOf) : { ...starterPlan(), level: plan.level }
     const res = addPlan(putPlan(lib, planId, plan), p)
     openPlan(res.id, res.lib)
-    setToast(t ? `New plan from the “${t.name}” template.` : 'New empty plan.')
+    setToast(t ? `New plan from the “${t.name}” template.` : 'New plan: one Square room and the house portal.')
   }
   const duplicatePlan = () => {
     const res = addPlan(putPlan(lib, planId, plan), { ...plan, name: `${plan.name} (copy)` })
@@ -590,11 +591,11 @@ export default function App() {
             {floorRooms.length} rooms · {floorPieces.length} pieces on this floor
           </span>
         </div>
-        {plan.rooms.length === 0 ? (
+        {plan.rooms.length <= 1 && plan.pieces.length <= 1 ? (
           <div className="empty">
-            <p>Start your house:</p>
+            <p>{plan.rooms.length ? 'This is a Square room and your house portal, as in the game. Build from here:' : 'Start your house:'}</p>
             <ol className="steps">
-              <li>Pick a room on the left and click the plot.</li>
+              <li>Pick a room on the left and click the plot. Line up the red doorway marks.</li>
               <li>Select the room and add furniture.</li>
               <li>Open the cost panel at the bottom for the shopping list.</li>
             </ol>

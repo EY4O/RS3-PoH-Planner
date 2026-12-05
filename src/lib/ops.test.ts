@@ -5,7 +5,7 @@ import { rowToFurniture, type FurnitureFile } from '../data/wiki'
 import furnJson from '../../public/data/furniture.json'
 import { deleteSelection, duplicateSelection, moveSelection, rotateSelection, scopePlan } from './ops'
 import { makeSizeOf, pieceRect } from './pieces'
-import { emptyPlan, overlaps, placementIssues, roomRect, shoppingList, type Piece, type PlacedRoom, type Plan } from './plan'
+import { emptyPlan, overlaps, placementIssues, roomRect, shoppingList, starterPlan, type Piece, type PlacedRoom, type Plan } from './plan'
 import { decodeShare, encodeShare } from './share'
 import { roomDoors, wallIssues } from './walls'
 import { historyReducer, type HistoryState } from '../state/history'
@@ -142,5 +142,16 @@ describe('undo history', () => {
     expect(s.present).toBe(0)
     s = historyReducer(s, { type: 'redo' })
     expect(s.present).toBe(3)
+  })
+})
+
+describe('starter plan', () => {
+  it('is one Square in the middle and the house portal below it, with no issues', () => {
+    const p = starterPlan()
+    expect(p.rooms.map((r) => [r.type, r.x, r.y])).toEqual([['square', 20, 16]])
+    expect(p.pieces.map((q) => [q.name, q.x, q.y, q.roomId])).toEqual([['House portal (wood)', 23, 35, null]])
+    expect(byName.has('House portal (wood)')).toBe(true)
+    const so = makeSizeOf(byName, {}, {})
+    expect([...placementIssues(p), ...wallIssues(p, so)]).toEqual([])
   })
 })
