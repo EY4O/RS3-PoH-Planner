@@ -22,6 +22,11 @@ if not exist "node_modules\" (
   call npm run sync-data
 )
 
+if exist "node_modules\three\" goto run
+echo Installing new packages...
+call npm install --no-audit --no-fund --loglevel=error
+
+:run
 echo Starting the planner. Your browser opens in a moment.
 echo Close this window to stop the planner.
 call npm run dev -- --open
