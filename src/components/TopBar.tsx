@@ -90,7 +90,7 @@ export default function TopBar(p: Props) {
               </button>
             ))}
             <hr />
-            <button onClick={act(() => p.onNewPlan(null))}>+ New empty plan</button>
+            <button onClick={act(() => p.onNewPlan(null))}>+ New plan (one room and the portal)</button>
             <div className="dd-label">Start from a template</div>
             {TEMPLATES.map((t) => (
               <button key={t.id} onClick={act(() => p.onNewPlan(t.id))} title={t.about}>

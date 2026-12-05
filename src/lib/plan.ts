@@ -59,6 +59,17 @@ export function emptyPlan(): Plan {
   return { version: 2, name: 'My dream house', level: 99, rooms: [], pieces: [], sizes: {}, have: {} }
 }
 
+/** The house portal: every house has one. New plans start with it below the first room. */
+export const HOUSE_PORTAL = 'House portal (wood)'
+export const PORTAL_SPOT = { x: 23, y: 35 }
+
+/** What a new player sees: one Square in the middle of the plot and the house portal below it. */
+export function starterPlan(): Plan {
+  const room: PlacedRoom = { id: newId(), type: 'square', floor: 0, x: 20, y: 16, rot: 0, stairs: false, floorStyle: 'wood' }
+  const portal: Piece = { id: newId(), name: HOUSE_PORTAL, floor: 0, ...PORTAL_SPOT, rot: 0, roomId: null }
+  return { ...emptyPlan(), rooms: [room], pieces: [portal] }
+}
+
 /** Furniture name -> count, for one room (or outdoors when roomId is null). */
 export function countsIn(plan: Plan, roomId: string | null): Record<string, number> {
   const out: Record<string, number> = {}

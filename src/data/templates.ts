@@ -1,7 +1,7 @@
 // Starter templates. Furniture names are real wiki names (a test checks them).
 import { addPieces } from '../lib/ops'
 import type { SizeOf } from '../lib/pieces'
-import { emptyPlan, newId, type Plan, type PlacedRoom, type Rotation } from '../lib/plan'
+import { emptyPlan, HOUSE_PORTAL, newId, PORTAL_SPOT, type Plan, type PlacedRoom, type Rotation } from '../lib/plan'
 
 interface TemplateRoom {
   type: string
@@ -69,5 +69,6 @@ export function buildTemplate(t: Template, sizeOf: SizeOf): Plan {
     plan = { ...plan, rooms: [...plan.rooms, room] }
     for (const [name, n] of tr.furniture) plan = addPieces(plan, name, room, n, sizeOf).plan
   }
+  plan = { ...plan, pieces: [...plan.pieces, { id: newId(), name: HOUSE_PORTAL, floor: 0, ...PORTAL_SPOT, rot: 0, roomId: null }] }
   return plan
 }
