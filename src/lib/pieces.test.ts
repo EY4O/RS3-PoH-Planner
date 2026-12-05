@@ -35,7 +35,8 @@ describe('furniture placement', () => {
     const r = room({})
     expect(findFreeSpot(plan([r]), r, 'Oak table', sizeOf)).toEqual({ x: 0, y: 0, rot: 0 })
     const p = plan([r], [piece({})])
-    expect(findFreeSpot(p, r, 'Oak table', sizeOf)).toEqual({ x: 2, y: 0, rot: 0 })
+    // The next free spot keeps the top doorway (tiles 3 and 4) clear.
+    expect(findFreeSpot(p, r, 'Oak table', sizeOf)).toEqual({ x: 5, y: 0, rot: 0 })
     // A rug can go under the table.
     expect(findFreeSpot(p, r, 'Rug', sizeOf)).toEqual({ x: 0, y: 0, rot: 0 })
   })

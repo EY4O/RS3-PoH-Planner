@@ -1,5 +1,7 @@
 import { PLOT_SIZE, ROOM_BY_ID, type RoomShape } from '../data/rooms'
-import { isTree, type Footprint } from '../data/sizes'
+import { estimateFootprint, isTree, type Footprint } from '../data/sizes'
+import type { Furniture } from '../data/wiki'
+import { insideTiles, roomDoors } from './walls'
 import { overlaps, roomName, roomRect, roomSize, type Issue, type Piece, type PlacedRoom, type Plan, type Rect, type Rotation } from './plan'
 
 export type SizeOf = (name: string) => Footprint
@@ -92,12 +94,17 @@ export function findFreeSpot(plan: Plan, room: PlacedRoom | null, name: string, 
   const rr = room ? roomRect(room) : { x: 0, y: 0, w: PLOT_SIZE, h: PLOT_SIZE }
   const fits = (rect: Rect) => (room ? tilesOf(rect).every(([tx, ty]) => roomHasTile(room, tx, ty)) : !touchesAnyRoom(plan, floor, rect))
   const others = plan.pieces.filter((p) => p.floor === floor)
+  // Keep the tiles just inside each open doorway free, if there is space.
+  const doorTiles = new Set<string>()
+  if (room && !fp.overlay && !fp.wall) for (const d of roomDoors(room)) if (d.kind === 'door') for (const [x, y] of insideTiles(room, d)) doorTiles.add(`${x},${y}`)
+  const blocksDoor = (r: Rect) => doorTiles.size > 0 && tilesOf(r).some(([x, y]) => doorTiles.has(`${x},${y}`))
+  for (const strict of doorTiles.size ? [true, false] : [false])
   for (const rot of [0, 90] as Rotation[]) {
     const { w, h } = pieceSize(fp, rot)
     for (let y = rr.y; y + h <= rr.y + rr.h; y++) {
       for (let x = rr.x; x + w <= rr.x + rr.w; x++) {
         const rect = { x, y, w, h }
-        if (!fits(rect)) continue
+        if (!fits(rect) || (strict && blocksDoor(rect))) continue
         const clash = others.some((o) => {
           const ofp = sizeOf(o.name)
           // Floor covers can go under anything; wall items only clash with wall items.
@@ -123,17 +130,23 @@ export function pieceIssues(plan: Plan, sizeOf: SizeOf): Issue[] {
     const where = p.roomId ? plan.rooms.find((x) => x.id === p.roomId) : null
     const label = `${p.name}${where ? ` (${roomName(where)})` : ''}`
     if (r.x < 0 || r.y < 0 || r.x + r.w > PLOT_SIZE || r.y + r.h > PLOT_SIZE) {
-      issues.push({ severity: 'error', pieceId: p.id, message: `${label} is outside the plot.` })
+      issues.push({ severity: 'error', ids: [p.id], floor: p.floor, message: `${label} is outside the plot.` })
       continue
     }
     if (!where && touchesAnyRoom(plan, p.floor, r)) {
-      issues.push({ severity: 'error', pieceId: p.id, message: `${p.name} crosses a room wall.` })
+      issues.push({ severity: 'error', ids: [p.id], floor: p.floor, message: `${p.name} crosses a room wall.` })
     }
     if (!where && p.floor > 0) {
-      issues.push({ severity: 'error', pieceId: p.id, message: `${p.name} is outside a room on an upper floor.` })
+      issues.push({ severity: 'error', ids: [p.id], floor: p.floor, message: `${p.name} is outside a room on an upper floor.` })
+    }
+    if (where && !tilesOf(r).every(([x, y]) => roomHasTile(where, x, y))) {
+      issues.push({ severity: 'error', ids: [p.id], floor: p.floor, message: `${label} sticks out of the room.` })
+    }
+    if (where && fp.wall && !tilesOf(r).some(([x, y]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => !roomHasTile(where, x + dx, y + dy)))) {
+      issues.push({ severity: 'warning', ids: [p.id], floor: p.floor, message: `${label} is a wall item, but it is not against a wall.` })
     }
     if (where && isTree(p.name)) {
-      issues.push({ severity: 'error', pieceId: p.id, message: `${label}: trees cannot go indoors.` })
+      issues.push({ severity: 'error', ids: [p.id], floor: p.floor, message: `${label}: trees cannot go indoors.` })
     }
     for (let j = i + 1; j < rects.length; j++) {
       const b = rects[j]
@@ -143,7 +156,7 @@ export function pieceIssues(plan: Plan, sizeOf: SizeOf): Issue[] {
       const key = [p.id, b.p.id].sort().join()
       if (reported.has(key)) continue
       reported.add(key)
-      issues.push({ severity: 'error', pieceId: p.id, message: `${label} overlaps ${b.p.name}.` })
+      issues.push({ severity: 'error', ids: [p.id, b.p.id], floor: p.floor, message: `${label} overlaps ${b.p.name}.` })
     }
   }
   return issues
@@ -160,4 +173,20 @@ export function rotatePiecesWithRoom(pieces: Piece[], room: PlacedRoom, sizeOf: 
     const relY = r.y - old.y
     return { ...p, x: old.x + (old.h - (relY + r.h)), y: old.y + relX, rot: ((p.rot + 90) % 360) as Rotation }
   })
+}
+
+/** Footprint lookup: player size, then exact size (game data), then the estimate. Cached per name. */
+export function makeSizeOf(byName: Map<string, Furniture>, exact: Record<string, [number, number]>, custom: Record<string, [number, number]>): SizeOf {
+  const cache = new Map<string, Footprint>()
+  return (name: string): Footprint => {
+    const hit = cache.get(name)
+    if (hit) return hit
+    const f = byName.get(name)
+    const est = estimateFootprint(f ?? { name, category: '', subcategory: '' })
+    const c = custom[name]
+    const x = exact[name]
+    const out: Footprint = c ? { ...est, w: c[0], h: c[1], source: 'custom' } : x ? { ...est, w: x[0], h: x[1], source: 'exact' } : est
+    cache.set(name, out)
+    return out
+  }
 }

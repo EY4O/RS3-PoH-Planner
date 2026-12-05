@@ -20,6 +20,9 @@ type Rule = [RegExp, number, number]
 
 /** Name rules come first; the first match wins. */
 const NAME_RULES: Rule[] = [
+  [/small table|side table|bedside table/i, 1, 1],
+  [/large pedestal/i, 2, 2],
+  [/pedestal/i, 1, 1],
   [/large bed/i, 3, 3],
   [/\bbed\b/i, 2, 3],
   [/long table|banquet/i, 2, 4],
@@ -31,7 +34,7 @@ const NAME_RULES: Rule[] = [
   [/huge/i, 2, 2],
   [/corner bookcase/i, 1, 1],
   [/bookcase|shelves|wardrobe|drawers|dresser|armour case/i, 2, 1],
-  [/desk|range|workbench|bench|fireplace/i, 2, 1],
+  [/desk|\brange\b|workbench|bench|fireplace/i, 2, 1],
   [/altar/i, 2, 2],
   [/pet house|bathysphere|prawnbroker/i, 2, 2],
   [/table/i, 2, 2],
@@ -61,7 +64,13 @@ const WALL_NAME = /painting|portrait|map\b|shield|banner|wall|plaque \(wall\)|da
 
 export function estimateFootprint(f: Pick<Furniture, 'name' | 'category' | 'subcategory'>): Footprint {
   let size: [number, number] | null = null
-  for (const [re, w, h] of NAME_RULES) {
+  // Names like "Fish tank (3-tile)" give the size.
+  const tile = f.name.match(/\((\d+)-tile\)/i)
+  if (tile) {
+    const n = Math.max(1, Math.min(16, Number(tile[1])))
+    size = [n, 1]
+  }
+  if (!size) for (const [re, w, h] of NAME_RULES) {
     if (re.test(f.name)) {
       size = [w, h]
       break
