@@ -1,17 +1,26 @@
 import { useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
-import { roomName, roomSize, type PlacedRoom, type Rotation } from '../lib/plan'
+import { pieceSize, type SizeOf } from '../lib/pieces'
+import { roomName, roomSize, type Piece, type PlacedRoom, type Rotation } from '../lib/plan'
 import { doorsPath, shapePath } from '../lib/shapes'
+import { wikiImage } from '../data/wiki'
 
 interface Props {
   rooms: PlacedRoom[]
   below: PlacedRoom[]
+  pieces: Piece[]
+  sizeOf: SizeOf
   selectedId: string | null
+  selectedPieceId: string | null
   placing: { type: string; rot: Rotation } | null
   badRoomIds: Set<string>
+  badPieceIds: Set<string>
   onPlace: (x: number, y: number) => void
   onSelect: (id: string | null) => void
+  onSelectPiece: (id: string) => void
   onMove: (id: string, x: number, y: number) => void
+  onMovePiece: (id: string, x: number, y: number) => void
+  onDragEnd: () => void
   onCancelPlacing: () => void
 }
 
@@ -28,10 +37,24 @@ function RoomGlyph({ room, className }: { room: { type: string; x: number; y: nu
   )
 }
 
-export default function Grid({ rooms, below, selectedId, placing, badRoomIds, onPlace, onSelect, onMove, onCancelPlacing }: Props) {
+function initials(name: string): string {
+  return name
+    .replace(/\(.*?\)/g, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 3)
+}
+
+type Drag = { kind: 'room' | 'piece'; id: string; dx: number; dy: number; lastX: number; lastY: number }
+
+export default function Grid(props: Props) {
+  const { rooms, below, pieces, sizeOf, selectedId, selectedPieceId, placing, badRoomIds, badPieceIds } = props
   const svgRef = useRef<SVGSVGElement>(null)
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null)
-  const drag = useRef<{ id: string; dx: number; dy: number; moved: boolean } | null>(null)
+  const [brokenImg, setBrokenImg] = useState<Set<string>>(new Set())
+  const drag = useRef<Drag | null>(null)
 
   const toTile = (e: { clientX: number; clientY: number }) => {
     const svg = svgRef.current!
@@ -54,37 +77,38 @@ export default function Grid({ rooms, below, selectedId, placing, badRoomIds, on
     const p = toTile(e)
     setHover(p)
     const d = drag.current
-    if (d) {
-      const x = Math.round(p.x - d.dx)
-      const y = Math.round(p.y - d.dy)
-      const r = rooms.find((r) => r.id === d.id)
-      if (r && (r.x !== x || r.y !== y)) {
-        d.moved = true
-        onMove(d.id, x, y)
-      }
-    }
+    if (!d) return
+    const x = Math.round(p.x - d.dx)
+    const y = Math.round(p.y - d.dy)
+    if (x === d.lastX && y === d.lastY) return
+    d.lastX = x
+    d.lastY = y
+    if (d.kind === 'room') props.onMove(d.id, x, y)
+    else props.onMovePiece(d.id, x, y)
   }
 
   const onBackgroundDown = (e: RPointerEvent<SVGSVGElement>) => {
     if (e.button === 2) return
     const g = ghostAt(toTile(e))
     if (placing && g) {
-      onPlace(g.x, g.y)
+      props.onPlace(g.x, g.y)
     } else if (e.target === e.currentTarget || (e.target as Element).classList.contains('plot-bg')) {
-      onSelect(null)
+      props.onSelect(null)
     }
   }
 
-  const onRoomDown = (e: RPointerEvent, r: PlacedRoom) => {
-    if (placing) return
+  const startDrag = (e: RPointerEvent, kind: Drag['kind'], id: string, x: number, y: number) => {
+    if (placing || e.button === 2) return
     e.stopPropagation()
-    onSelect(r.id)
+    if (kind === 'room') props.onSelect(id)
+    else props.onSelectPiece(id)
     const p = toTile(e)
-    drag.current = { id: r.id, dx: p.x - r.x, dy: p.y - r.y, moved: false }
+    drag.current = { kind, id, dx: p.x - x, dy: p.y - y, lastX: x, lastY: y }
     svgRef.current?.setPointerCapture(e.pointerId)
   }
 
   const endDrag = () => {
+    if (drag.current) props.onDragEnd()
     drag.current = null
   }
 
@@ -94,6 +118,16 @@ export default function Grid({ rooms, below, selectedId, placing, badRoomIds, on
     lines.push(<line key={`v${i}`} x1={i} y1={0} x2={i} y2={PLOT_SIZE} className={major ? 'grid-major' : 'grid-minor'} />)
     lines.push(<line key={`h${i}`} x1={0} y1={i} x2={PLOT_SIZE} y2={i} className={major ? 'grid-major' : 'grid-minor'} />)
   }
+
+  const countByRoom = new Map<string, number>()
+  for (const p of pieces) if (p.roomId) countByRoom.set(p.roomId, (countByRoom.get(p.roomId) ?? 0) + 1)
+
+  // Floor covers first, then floor furniture, then wall items on top.
+  const order = (p: Piece) => {
+    const fp = sizeOf(p.name)
+    return fp.overlay ? 0 : fp.wall ? 2 : 1
+  }
+  const sortedPieces = [...pieces].sort((a, b) => order(a) - order(b))
 
   return (
     <svg
@@ -108,7 +142,7 @@ export default function Grid({ rooms, below, selectedId, placing, badRoomIds, on
       onContextMenu={(e) => {
         if (placing) {
           e.preventDefault()
-          onCancelPlacing()
+          props.onCancelPlacing()
         }
       }}
       role="application"
@@ -123,9 +157,9 @@ export default function Grid({ rooms, below, selectedId, placing, badRoomIds, on
         const t = ROOM_BY_ID[r.type]
         const { w, h } = roomSize(t, r.rot)
         const cls = ['room', r.id === selectedId ? 'selected' : '', badRoomIds.has(r.id) ? 'bad' : ''].join(' ')
-        const count = Object.values(r.furniture).reduce((a, b) => a + b, 0)
+        const count = countByRoom.get(r.id) ?? 0
         return (
-          <g key={r.id} onPointerDown={(e) => onRoomDown(e, r)} className="room-g">
+          <g key={r.id} onPointerDown={(e) => startDrag(e, 'room', r.id, r.x, r.y)} className="room-g">
             <RoomGlyph room={r} className={cls} />
             {r.stairs && (
               <g className="stairs" transform={`translate(${r.x + w / 2},${r.y + h / 2})`}>
@@ -133,14 +167,48 @@ export default function Grid({ rooms, below, selectedId, placing, badRoomIds, on
                 <path d="M0,-1 L0,0 L0.8,0.6" />
               </g>
             )}
-            <text x={r.x + w / 2} y={r.y + (r.stairs || h < 6 ? 1.3 : h / 2 - 0.6)} className="room-label" textAnchor="middle" dominantBaseline="middle">
-              {roomName(r).length > w * 1.6 ? roomName(r).slice(0, Math.max(3, Math.floor(w * 1.5))) + '…' : roomName(r)}
-            </text>
-            {count > 0 && (
-              <text x={r.x + w / 2} y={r.y + (r.stairs || h < 6 ? h - 0.9 : h / 2 + 0.8)} className="room-sub" textAnchor="middle" dominantBaseline="middle">
-                {count} furn.
+            {count === 0 && (
+              <text x={r.x + w / 2} y={r.y + (r.stairs || h < 6 ? 1.3 : h / 2)} className="room-label" textAnchor="middle" dominantBaseline="middle">
+                {roomName(r).length > w * 1.6 ? roomName(r).slice(0, Math.max(3, Math.floor(w * 1.5))) + '…' : roomName(r)}
               </text>
             )}
+            {count > 0 && (
+              <text x={r.x + 0.3} y={r.y - 0.35} className="room-tag" dominantBaseline="auto">
+                {roomName(r)} · {count}
+              </text>
+            )}
+          </g>
+        )
+      })}
+      {sortedPieces.map((p) => {
+        const fp = sizeOf(p.name)
+        const { w, h } = pieceSize(fp, p.rot)
+        const sel = p.id === selectedPieceId
+        const bad = badPieceIds.has(p.id)
+        const cls = ['piece', fp.overlay ? 'overlay' : '', fp.wall ? 'wall' : '', sel ? 'selected' : '', bad ? 'bad' : ''].join(' ')
+        const img = !brokenImg.has(p.name)
+        const s = Math.min(w, h) * 0.9
+        return (
+          <g key={p.id} className="piece-g" onPointerDown={(e) => startDrag(e, 'piece', p.id, p.x, p.y)}>
+            <title>{`${p.name} (${w}×${h})`}</title>
+            <rect className={cls} x={p.x + 0.05} y={p.y + 0.05} width={w - 0.1} height={h - 0.1} rx={0.15} />
+            {img ? (
+              <image
+                href={wikiImage(p.name)}
+                x={p.x + (w - s) / 2}
+                y={p.y + (h - s) / 2}
+                width={s}
+                height={s}
+                preserveAspectRatio="xMidYMid meet"
+                onError={() => setBrokenImg((b) => new Set(b).add(p.name))}
+                style={{ pointerEvents: 'none' }}
+              />
+            ) : (
+              <text x={p.x + w / 2} y={p.y + h / 2} className="piece-label" textAnchor="middle" dominantBaseline="middle">
+                {initials(p.name)}
+              </text>
+            )}
+            {p.rot !== 0 && <circle className="rot-dot" cx={p.x + 0.25} cy={p.y + 0.25} r={0.12} />}
           </g>
         )
       })}

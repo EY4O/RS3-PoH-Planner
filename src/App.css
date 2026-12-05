@@ -140,3 +140,17 @@ input[type='number'] { width: 5rem; }
 
 .foot { padding: 1rem; border-top: 1px solid var(--line); margin-top: auto; }
 .toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--gold); padding: 0.5rem 1rem; border-radius: 8px; }
+
+/* Furniture pieces on the plot */
+.piece { fill: #c9b48a; stroke: #3b2f1c; stroke-width: 0.08; cursor: grab; }
+.piece.overlay { fill: rgba(150, 120, 200, 0.35); stroke: rgba(205, 184, 255, 0.7); }
+.piece.wall { fill: #6aa6e0; stroke: #1d3a57; }
+.piece.selected { stroke: var(--gold-2); stroke-width: 0.22; }
+.piece.bad { stroke: var(--red); stroke-width: 0.22; }
+.piece-g:hover .piece { filter: brightness(1.12); }
+.piece-label { font-size: 0.55px; fill: #241b0f; font-weight: 700; pointer-events: none; }
+.rot-dot { fill: var(--gold-2); pointer-events: none; }
+.room-tag { font-size: 0.75px; fill: #f3e3c0; pointer-events: none; font-weight: 600; paint-order: stroke; stroke: #1d2617; stroke-width: 0.15px; }
+.piece-panel .piece-img { width: 48px; height: 48px; object-fit: contain; background: #0d0c0b; border-radius: 6px; padding: 4px; }
+.piece-title { font-weight: 700; font-size: 1rem; }
+.furn-list .link { text-align: left; }

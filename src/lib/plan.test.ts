@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseBucketRows, parseGePrices, rowToFurniture, type FurnitureRow } from '../data/wiki'
-import { decodePlan, emptyPlan, encodePlan, placementIssues, shoppingList, type PlacedRoom, type Plan } from './plan'
+import { decodePlan, emptyPlan, encodePlan, placementIssues, sanitizePlan, shoppingList, type Piece, type PlacedRoom, type Plan } from './plan'
 
 const rows: FurnitureRow[] = [
   ['Oak chair', 'Furnishings', 'Chairs', 15, 120, null, [['Oak plank', 2]]],
@@ -12,8 +12,14 @@ const rows: FurnitureRow[] = [
 const furn = new Map(rows.map(rowToFurniture).map((f) => [f.name, f]))
 const prices = { 'Oak plank': 800, 'Gold bar': 2000, 'Mahogany plank': 1000, 'Ring of respawn (new)': 10000, 'Magic stone': 1_000_000 }
 
-const room = (p: Partial<PlacedRoom>): PlacedRoom => ({ id: Math.random().toString(), type: 'square', floor: 0, x: 0, y: 0, rot: 0, stairs: false, floorStyle: 'wood', furniture: {}, ...p })
-const plan = (rooms: PlacedRoom[], level = 99): Plan => ({ ...emptyPlan(), level, rooms })
+type TestRoom = Partial<PlacedRoom> & { furniture?: Record<string, number> }
+const room = ({ furniture, ...p }: TestRoom): PlacedRoom & { furniture?: Record<string, number> } => ({ id: Math.random().toString(36).slice(2), type: 'square', floor: 0, x: 0, y: 0, rot: 0, stairs: false, floorStyle: 'wood', ...p, furniture })
+/** Rooms may carry furniture counts; they become pieces at the room corner. */
+const plan = (rooms: ReturnType<typeof room>[], level = 99): Plan => {
+  const pieces: Piece[] = []
+  for (const r of rooms) for (const [name, n] of Object.entries(r.furniture ?? {})) for (let i = 0; i < n; i++) pieces.push({ id: `${r.id}-${name}-${i}`, name, floor: r.floor, x: r.x, y: r.y, rot: 0, roomId: r.id })
+  return { ...emptyPlan(), level, rooms: rooms.map(({ furniture: _f, ...r }) => r), pieces }
+}
 
 describe('shoppingList', () => {
   it('adds room coins, doubles them for stairs and adds floor styles', () => {
@@ -78,6 +84,13 @@ describe('placementIssues', () => {
 })
 
 describe('share links and wiki parsing', () => {
+  it('turns version 1 furniture counts into pieces', () => {
+    const p = sanitizePlan({ version: 1, name: 'x', level: 50, rooms: [{ id: 'a', type: 'square', x: 4, y: 4, furniture: { 'Oak chair': 2 } }] })!
+    expect(p.version).toBe(2)
+    expect(p.pieces).toHaveLength(2)
+    expect(p.pieces[0]).toMatchObject({ name: 'Oak chair', roomId: 'a', x: 4, y: 4, floor: 0 })
+  })
+
   it('round-trips a plan', () => {
     const p = plan([room({ label: 'Kitchen é', furniture: { 'Oak chair': 2 } })], 75)
     expect(decodePlan(encodePlan(p))).toEqual(p)
