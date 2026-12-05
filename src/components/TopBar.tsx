@@ -23,6 +23,7 @@ interface Props {
   onExport: () => void
   onShare: () => void
   onHelp: () => void
+  onSettings: () => void
   onResync: () => void
 }
 
@@ -130,6 +131,9 @@ export default function TopBar(p: Props) {
       </button>
       <button onClick={p.onShare} title="Copy a link to this plan">
         Share
+      </button>
+      <button className="icon" onClick={p.onSettings} title="Settings and themes" aria-label="Settings">
+        ⚙
       </button>
       <button className="icon" onClick={p.onHelp} title="Help (?)" aria-label="Help">
         ?
