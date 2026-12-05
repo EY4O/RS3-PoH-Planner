@@ -29,8 +29,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Sync furniture and GE prices from the RuneScape Wiki
+        # If the wiki cannot be reached, deploy with the stored data.
+        continue-on-error: true
         run: npm run sync-data
       - name: Save new data to the repository
+        continue-on-error: true
         run: |
           if [ -n "$(git status --porcelain public/data)" ]; then
             git config user.name "github-actions[bot]"

@@ -25,3 +25,4 @@ dist-ssr
 
 # Game cache files copied for the size export (never commit them)
 cache/
+_old_files/
