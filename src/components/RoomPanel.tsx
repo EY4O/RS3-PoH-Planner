@@ -1,10 +1,12 @@
 import FurnitureBrowser from './FurnitureBrowser'
 import { FLOOR_NAMES, FLOOR_STYLES, ROOM_BY_ID } from '../data/rooms'
-import { wikiUrl, type Furniture } from '../data/wiki'
+import type { Furniture } from '../data/wiki'
 import { formatGp, pieceCost, shortGp, type PlacedRoom, type Rotation } from '../lib/plan'
 
 interface Props {
   room: PlacedRoom
+  counts: Record<string, number>
+  onSelectPiece: (name: string) => void
   furniture: Furniture[]
   byName: Map<string, Furniture>
   prices: Record<string, number>
@@ -15,9 +17,9 @@ interface Props {
   onDuplicate: () => void
 }
 
-export default function RoomPanel({ room, furniture, byName, prices, level, onChange, onSetFurniture, onDelete, onDuplicate }: Props) {
+export default function RoomPanel({ room, counts, onSelectPiece, furniture, byName, prices, level, onChange, onSetFurniture, onDelete, onDuplicate }: Props) {
   const t = ROOM_BY_ID[room.type]
-  const entries = Object.entries(room.furniture).filter(([, n]) => n > 0)
+  const entries = Object.entries(counts).filter(([, n]) => n > 0)
   const roomCost = t.price * (room.stairs ? 2 : 1)
 
   return (
@@ -77,6 +79,7 @@ export default function RoomPanel({ room, furniture, byName, prices, level, onCh
       </label>
 
       <h3>Furniture in this room</h3>
+      <p className="muted small">New pieces go in the first free space. Drag them on the plot to move them. Click a name to select it.</p>
       {entries.length === 0 && <p className="muted small">No furniture yet. Add some from the list below.</p>}
       <ul className="furn-list">
         {entries.map(([name, n]) => {
@@ -85,13 +88,10 @@ export default function RoomPanel({ room, furniture, byName, prices, level, onCh
           return (
             <li key={name}>
               <span className="furn-name">
-                {f ? (
-                  <a href={wikiUrl(name)} target="_blank" rel="noreferrer">
-                    {name}
-                  </a>
-                ) : (
-                  <span title="Not in the wiki data">{name} ⚠</span>
-                )}
+                <button className="link" onClick={() => onSelectPiece(name)} title="Select this piece on the plot">
+                  {name}
+                </button>
+                {!f && <span title="Not in the wiki data"> ⚠</span>}
                 {f?.plans && <span className="tag plans">plans</span>}
               </span>
               <span className="counter">
@@ -117,7 +117,7 @@ export default function RoomPanel({ room, furniture, byName, prices, level, onCh
       </ul>
 
       <h3>Add furniture</h3>
-      <FurnitureBrowser furniture={furniture} prices={prices} level={level} onAdd={(name) => onSetFurniture(name, (room.furniture[name] ?? 0) + 1)} />
+      <FurnitureBrowser furniture={furniture} prices={prices} level={level} onAdd={(name) => onSetFurniture(name, (counts[name] ?? 0) + 1)} />
     </div>
   )
 }

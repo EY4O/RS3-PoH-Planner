@@ -170,3 +170,8 @@ export function pricesForFurniture(prices: PriceFile, items: Furniture[]): Price
 export function wikiUrl(page: string): string {
   return `https://runescape.wiki/w/${encodeURIComponent(page.replace(/ /g, '_'))}`
 }
+
+/** Inventory picture of an item on the wiki. */
+export function wikiImage(name: string): string {
+  return `https://runescape.wiki/images/${encodeURIComponent(name.replace(/ /g, '_'))}.png`
+}

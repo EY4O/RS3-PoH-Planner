@@ -1,7 +1,7 @@
 import { FURNITURE_LIMITS, ROOM_LIMITS, limitForLevel } from '../data/rooms'
 import { FLOOR_NAMES } from '../data/rooms'
 import { wikiUrl, type Furniture } from '../data/wiki'
-import { formatGp, pieceCost, roomName, shortGp, type Plan, type ShoppingList } from '../lib/plan'
+import { countsIn, formatGp, pieceCost, roomName, shortGp, type Plan, type ShoppingList } from '../lib/plan'
 
 interface Props {
   list: ShoppingList
@@ -102,19 +102,20 @@ export default function ShoppingListView({ list, plan, byName, prices, level, pr
             </tr>
           </thead>
           <tbody>
-            {[...plan.rooms]
-              .sort((a, b) => a.floor - b.floor)
+            {[...plan.rooms, null]
+              .sort((a, b) => (a?.floor ?? 9) - (b?.floor ?? 9))
               .map((r) => {
-                const items = Object.entries(r.furniture).filter(([, n]) => n > 0)
+                const items = Object.entries(countsIn(plan, r?.id ?? null))
+                if (!r && items.length === 0) return null
                 const cost = items.reduce((sum, [name, n]) => {
                   const f = byName.get(name)
                   return sum + (f ? pieceCost(f, prices).gp * n : 0)
                 }, 0)
                 return (
-                  <tr key={r.id}>
+                  <tr key={r?.id ?? 'outdoors'}>
                     <td>
-                      {roomName(r)}
-                      <span className="muted small block">{FLOOR_NAMES[r.floor]}</span>
+                      {r ? roomName(r) : 'Outdoors'}
+                      <span className="muted small block">{r ? FLOOR_NAMES[r.floor] : 'Garden'}</span>
                     </td>
                     <td className="small">{items.length ? items.map(([name, n]) => `${n}× ${name}`).join(', ') : <span className="muted">None</span>}</td>
                     <td className="num">{items.reduce((a, [, n]) => a + n, 0)}</td>

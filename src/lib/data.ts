@@ -16,6 +16,8 @@ export interface GameData {
   furniture: Furniture[]
   byName: Map<string, Furniture>
   prices: Record<string, number>
+  /** Exact furniture sizes from public/data/sizes.json (name -> [w, h]), if any. */
+  sizes: Record<string, [number, number]>
   /** Unix seconds of the GE price update. */
   priceUpdated: number
   priceSource: Source
@@ -50,10 +52,13 @@ function writeCache(c: Cache) {
   }
 }
 
+let storedSizes: Record<string, [number, number]> = {}
+
 function build(furn: FurnitureFile, prices: PriceFile, fSrc: Source, pSrc: Source, extra: Partial<GameData> = {}): GameData {
   const furniture = furn.items.map(rowToFurniture)
   return {
     furniture,
+    sizes: storedSizes,
     byName: new Map(furniture.map((f) => [f.name, f])),
     prices: prices.prices,
     priceUpdated: prices.updated,
@@ -70,6 +75,7 @@ const EMPTY: GameData = {
   furniture: [],
   byName: new Map(),
   prices: {},
+  sizes: {},
   priceUpdated: 0,
   priceSource: 'loading',
   furnitureSource: 'loading',
@@ -84,6 +90,12 @@ async function loadStored(): Promise<{ furn: FurnitureFile; prices: PriceFile }>
     fetch(`${base}data/furniture.json`).then((r) => r.json() as Promise<FurnitureFile>),
     fetch(`${base}data/prices.json`).then((r) => r.json() as Promise<PriceFile>),
   ])
+  try {
+    const res = await fetch(`${base}data/sizes.json`)
+    if (res.ok) storedSizes = ((await res.json()) as { sizes?: Record<string, [number, number]> }).sizes ?? {}
+  } catch {
+    // No exact sizes: estimates are used.
+  }
   return { furn: f, prices: p }
 }
 

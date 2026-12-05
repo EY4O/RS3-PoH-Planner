@@ -24,19 +24,39 @@ export interface PlacedRoom {
   stairs: boolean
   floorStyle: string
   label?: string
-  /** furniture name -> count */
-  furniture: Record<string, number>
+}
+
+/** One furniture piece placed on the plot. x, y are plot tiles (top-left of the rotated footprint). */
+export interface Piece {
+  id: string
+  name: string
+  floor: number
+  x: number
+  y: number
+  rot: Rotation
+  /** Room that holds the piece, or null when it is outdoors. */
+  roomId: string | null
 }
 
 export interface Plan {
-  version: 1
+  version: 2
   name: string
   level: number
   rooms: PlacedRoom[]
+  pieces: Piece[]
+  /** Custom furniture sizes set by the player: name -> [w, h]. */
+  sizes: Record<string, [number, number]>
 }
 
 export function emptyPlan(): Plan {
-  return { version: 1, name: 'My dream house', level: 99, rooms: [] }
+  return { version: 2, name: 'My dream house', level: 99, rooms: [], pieces: [], sizes: {} }
+}
+
+/** Furniture name -> count, for one room (or outdoors when roomId is null). */
+export function countsIn(plan: Plan, roomId: string | null): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const p of plan.pieces) if (p.roomId === roomId) out[p.name] = (out[p.name] ?? 0) + 1
+  return out
 }
 
 export function roomSize(type: RoomType, rot: Rotation): { w: number; h: number } {
@@ -88,6 +108,7 @@ export interface Issue {
   severity: Severity
   message: string
   roomId?: string
+  pieceId?: string
 }
 
 /** Problems with room placement that the game would not allow. */
@@ -205,10 +226,8 @@ export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, pric
       floorStyleCoins += fs.price
       reqs.push({ level: fs.level, reason: `${fs.name} floor` })
     }
-    for (const [name, n] of Object.entries(r.furniture)) {
-      if (n > 0) furnCounts.set(name, (furnCounts.get(name) ?? 0) + n)
-    }
   }
+  for (const p of plan.pieces) furnCounts.set(p.name, (furnCounts.get(p.name) ?? 0) + 1)
 
   const roomCount = plan.rooms.length
   const furnitureCount = [...furnCounts.values()].reduce((a, b) => a + b, 0)
@@ -324,36 +343,61 @@ export function decodePlan(s: string): Plan | null {
 
 export function sanitizePlan(v: unknown): Plan | null {
   if (!v || typeof v !== 'object') return null
-  const p = v as Partial<Plan>
+  const p = v as Partial<Plan> & { rooms?: unknown[]; pieces?: unknown[] }
   if (!Array.isArray(p.rooms)) return null
   const rooms: PlacedRoom[] = []
-  for (const r of p.rooms as Partial<PlacedRoom>[]) {
+  const pieces: Piece[] = []
+  const rot = (n: unknown) => ([0, 90, 180, 270].includes(Number(n)) ? Number(n) : 0) as Rotation
+  for (const r of p.rooms as (Partial<PlacedRoom> & { furniture?: Record<string, unknown> })[]) {
     if (!r || typeof r.type !== 'string' || !ROOM_BY_ID[r.type]) continue
-    const furniture: Record<string, number> = {}
-    if (r.furniture && typeof r.furniture === 'object') {
-      for (const [k, n] of Object.entries(r.furniture)) {
-        const c = Math.floor(Number(n))
-        if (c > 0) furniture[k] = Math.min(c, 999)
-      }
-    }
-    rooms.push({
+    const room: PlacedRoom = {
       id: typeof r.id === 'string' ? r.id : newId(),
       type: r.type,
       floor: clampInt(r.floor, 0, 2),
       x: clampInt(r.x, -16, PLOT_SIZE),
       y: clampInt(r.y, -16, PLOT_SIZE),
-      rot: ([0, 90, 180, 270].includes(Number(r.rot)) ? Number(r.rot) : 0) as Rotation,
+      rot: rot(r.rot),
       stairs: !!r.stairs,
       floorStyle: typeof r.floorStyle === 'string' && FLOOR_STYLE_BY_ID[r.floorStyle] ? r.floorStyle : 'wood',
       label: typeof r.label === 'string' ? r.label.slice(0, 40) : undefined,
-      furniture,
-    })
+    }
+    rooms.push(room)
+    // Version 1 plans kept furniture counts per room: turn them into pieces at the room corner.
+    if (r.furniture && typeof r.furniture === 'object') {
+      for (const [name, n] of Object.entries(r.furniture)) {
+        const c = Math.min(Math.floor(Number(n)) || 0, 500)
+        for (let i = 0; i < c; i++) pieces.push({ id: newId(), name, floor: room.floor, x: room.x, y: room.y, rot: 0, roomId: room.id })
+      }
+    }
+  }
+  const roomIds = new Set(rooms.map((r) => r.id))
+  if (Array.isArray(p.pieces)) {
+    for (const q of p.pieces as Partial<Piece>[]) {
+      if (!q || typeof q.name !== 'string') continue
+      pieces.push({
+        id: typeof q.id === 'string' ? q.id : newId(),
+        name: q.name.slice(0, 120),
+        floor: clampInt(q.floor, 0, 2),
+        x: clampInt(q.x, -16, PLOT_SIZE + 16),
+        y: clampInt(q.y, -16, PLOT_SIZE + 16),
+        rot: rot(q.rot),
+        roomId: typeof q.roomId === 'string' && roomIds.has(q.roomId) ? q.roomId : null,
+      })
+    }
+  }
+  const sizes: Record<string, [number, number]> = {}
+  if (p.sizes && typeof p.sizes === 'object') {
+    for (const [k, v] of Object.entries(p.sizes)) {
+      if (Array.isArray(v)) sizes[k] = [clampInt(v[0], 1, 16), clampInt(v[1], 1, 16)]
+    }
   }
   return {
-    version: 1,
+    version: 2,
     name: typeof p.name === 'string' ? p.name.slice(0, 60) : 'My dream house',
     level: clampInt(p.level, 1, 120),
     rooms,
+    pieces: pieces.slice(0, 2000),
+    sizes,
   }
 }
 
