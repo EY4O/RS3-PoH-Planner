@@ -10,6 +10,7 @@ src/App.css                 Design tokens, the 5 themes and all styles (narrow-s
 src/components/Canvas.tsx   The 2D plot: camera (zoom, pan, pinch), rooms, pieces, drag, box select, drop
 src/components/View3D.tsx   The 3D preview (three.js). It draws a frame only when something changes
 src/components/furniture3d.ts  The 3D furniture shapes, made from boxes, cylinders, cones and spheres
+src/components/modelGeometry.ts  Loads a local game model for the 3D preview (dev server only)
 src/components/Catalog.tsx  Rooms and Furniture tabs on the left
 src/components/Toolbar.tsx  The row of tools above the plot
 src/components/RoomPanel.tsx, PiecePanel.tsx, OverviewPanel.tsx   The details panel on the right
@@ -29,7 +30,8 @@ src/lib/walls.ts            Doorway positions and doorway rules
 src/lib/issues.ts           All problems of a plan in one list
 src/lib/ops.ts              Pure edit operations (move, turn, duplicate, delete, add)
 src/lib/paths.ts            Cobblestone path shapes and their stones (used by the 2D plot and the 3D view)
-src/lib/furnitureLook.ts    Which 3D shape and colours a furniture name gets (no three.js, so tests can run it)
+src/lib/furnitureLook.ts    Which 3D shape and colours a furniture name gets, and how the measured size and colours change them (no three.js, so tests can run it)
+src/lib/gameModels.ts       The list of local game models and the "Game models" switch (dev server only)
 src/lib/library.ts          Saved plans in localStorage, with a merge so two tabs do not overwrite each other
 src/lib/share.ts            Compressed share links
 src/lib/data.ts             Loading stored data, the browser cache and the live wiki sync
@@ -38,6 +40,8 @@ src/state/history.ts        Undo and redo (a drag is one step)
 src/state/usePlanLibrary.ts The open plan, its history, saving, and the My plans actions
 scripts/sync-data.ts        Writes public/data/furniture.json, prices.json and pictures.json from the wiki
 scripts/export-sizes.py     Writes public/data/sizes.json from a copy of the game cache
+scripts/convert-meshes.py   Writes local-models/ (game models for your PC only) from a mesh export
+scripts/export-looks.py     Writes public/data/looks.json (the size and colours of each piece) from local-models/
 public/data/                Stored wiki and game data (the fallback when the wiki can't be reached)
 ```
 
@@ -51,6 +55,18 @@ npm run build       # type check and production build to dist/
 npm run preview     # serve dist/
 npm run sync-data   # refresh public/data from the wiki
 ```
+
+## Game models on your PC (optional)
+
+The web site and this repository contain no game models: they belong to Jagex, and the [Jagex Fan Content Policy](https://legal.jagex.com/docs/policies/fan-content-policy) does not permit them in an app. The 3D preview draws its own simple shapes.
+
+For personal use, the dev server can show models that you exported from your own copy of the game. `python scripts/convert-meshes.py` reads a mesh export (a folder with `catalog/*.lua` and `meshes/*.lua`) and writes `local-models/`, which git ignores. `npm run dev` serves that folder, and the 3D toolbar then shows a **Game models** switch (off at first; the browser keeps your choice). A production build does not look for the folder and `npm run build` does not copy it. Do not commit `local-models/`, and do not use pictures of the game models for the README.
+
+## Measured sizes and colours of the 3D shapes
+
+`public/data/looks.json` has numbers only: for each furniture name, the box that the game model fills (`[x0, x1, y0, y1, z0, z1]` in 1/100 tile) and up to 4 colours, each with the percent of the surface that it covers. The 3D preview loads the file when it opens. `applyMeasured` in `src/lib/furnitureLook.ts` moves each colour of a look (body, trim, accent) to the nearest colour of the model, and `fitToBox` in `View3D.tsx` scales the drawn shape to the box. The name still selects the shape. A piece with no row keeps the colours and the size that the planner guesses.
+
+To refresh the file: make `local-models/` (see above), then run `python scripts/export-looks.py`.
 
 ## Exact furniture sizes
 

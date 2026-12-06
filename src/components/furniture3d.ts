@@ -153,6 +153,10 @@ class Shape {
   cyl(c: number, r: number, h: number, x = 0, y = 0, z = 0, extra?: Extra) {
     return this.tube(c, r, r, h, x, y, z, extra)
   }
+  /** An upright block with a number of flat sides (8 for an eight-sided pool). One flat side faces the front. */
+  prism(c: number, r: number, h: number, sides: number, x = 0, y = 0, z = 0, extra?: Extra) {
+    return this.put(shared(`prism|${sides}|${key(r, h)}`, () => new THREE.CylinderGeometry(r, r, h, sides).rotateY(Math.PI / sides)), c, x, y + h / 2, z, extra)
+  }
   cone(c: number, r: number, h: number, x = 0, y = 0, z = 0, extra?: Extra) {
     return this.put(shared(`cone|${key(r, h)}`, () => new THREE.ConeGeometry(r, h, 16)), c, x, y + h / 2, z, extra)
   }
@@ -263,6 +267,38 @@ const BUILDERS: Record<Kind, (s: Shape) => void> = {
     s.box(s.main, W - 0.12, 0.66, 0.07, 0, 0.3, -D / 2 + 0.06)
     s.box(s.trim, W - 0.04, 0.08, 0.1, 0, 0.96, -D / 2 + 0.06)
     s.box(s.main, W - 0.12, 0.26, 0.06, 0, 0.26, D / 2 - 0.06)
+  },
+  fourposter(s) {
+    // A bed with four tall posts and a cloth roof.
+    const { W, D } = s
+    const top = 1.8
+    for (const sx of [-1, 1])
+      for (const sz of [-1, 1]) {
+        s.tube(s.main, 0.06, 0.07, top, sx * (W / 2 - 0.07), 0, sz * (D / 2 - 0.07))
+        s.ball(s.trim, 0.07, sx * (W / 2 - 0.07), top, sz * (D / 2 - 0.07))
+      }
+    s.box(s.main, W - 0.04, 0.22, D - 0.06, 0, 0.14)
+    s.box(WHITE, W - 0.16, 0.16, D - 0.2, 0, 0.35)
+    s.box(s.accent, W - 0.12, 0.17, D * 0.55, 0, 0.36, D * 0.19)
+    for (const x of W > 1.5 ? [-W / 4, W / 4] : [0]) s.box(WHITE, Math.min(0.56, W * 0.62), 0.13, 0.3, x, 0.49, -D / 2 + 0.36)
+    s.box(s.main, W - 0.14, 0.9, 0.07, 0, 0.3, -D / 2 + 0.07)
+    // Rails between the posts, the cloth roof, and a short cloth edge on each side.
+    for (const sz of [-1, 1]) s.box(s.main, W - 0.1, 0.08, 0.08, 0, top - 0.1, sz * (D / 2 - 0.07))
+    for (const sx of [-1, 1]) s.box(s.main, 0.08, 0.08, D - 0.1, sx * (W / 2 - 0.07), top - 0.1)
+    s.box(s.accent, W - 0.06, 0.05, D - 0.06, 0, top - 0.02)
+    for (const sz of [-1, 1]) s.box(shade(s.accent, 0.8), W - 0.08, 0.2, 0.03, 0, top - 0.26, sz * (D / 2 - 0.04))
+    for (const sx of [-1, 1]) s.box(shade(s.accent, 0.8), 0.03, 0.2, D - 0.08, sx * (W / 2 - 0.04), top - 0.26)
+  },
+  dresser(s) {
+    // A dressing table: a low table with drawers, and a mirror at the back.
+    const { W, D } = s
+    s.legs(s.trim, W, D, 0.5, 0.04)
+    s.box(s.main, W, 0.2, D - 0.04, 0, 0.5)
+    s.box(s.trim, W + 0.02, 0.05, D, 0, 0.7)
+    for (const x of [-W / 4, W / 4]) s.ball(s.trim, 0.025, x, 0.575, D / 2 - 0.02)
+    for (const x of [-1, 1]) s.box(s.trim, 0.04, 0.4, 0.04, x * W * 0.22, 0.75, -D / 2 + 0.08)
+    s.box(s.trim, W * 0.5, 0.42, 0.04, 0, 0.82, -D / 2 + 0.08)
+    s.box(s.accent, W * 0.4, 0.32, 0.02, 0, 0.87, -D / 2 + 0.105, { roughness: 0.1, metalness: 0.5 })
   },
   table(s) {
     s.legs(s.trim, s.W, s.D, 0.7)
@@ -530,6 +566,19 @@ const BUILDERS: Record<Kind, (s: Shape) => void> = {
     s.pyramid(s.main, 0.24, 0.12, 0.24, 0, 1.75)
     s.glow(0xffd060, 1.3, 0, 1.64, 0)
   },
+  lamppost(s) {
+    // A wood post with an arm, and a lantern that hangs from the arm.
+    const x = s.W * 0.3
+    s.box(shade(s.main, 0.8), 0.22, 0.08, 0.22, x)
+    s.box(s.main, 0.1, 2.6, 0.1, x, 0.08)
+    s.box(s.main, 0.7, 0.09, 0.09, x - 0.3, 2.5)
+    s.box(s.main, 0.07, 0.5, 0.07, x - 0.19, 2.12).rotation.z = -0.75
+    s.cyl(s.trim, 0.012, 0.3, x - 0.55, 2.2)
+    s.box(s.trim, 0.18, 0.03, 0.18, x - 0.55, 2.19)
+    s.box(0xffe08a, 0.14, 0.2, 0.14, x - 0.55, 1.99, 0, lit(0xffd060, 1.4))
+    s.box(s.trim, 0.18, 0.03, 0.18, x - 0.55, 1.96)
+    s.glow(0xffd060, 1.0, x - 0.55, 2.09, 0)
+  },
   candles(s) {
     s.tube(s.main, 0.18, 0.14, 0.04)
     const spots: [number, number, number][] = [[-0.09, 0.3, 0.02], [0.08, 0.22, -0.06], [0.02, 0.36, 0.1]]
@@ -591,22 +640,17 @@ const BUILDERS: Record<Kind, (s: Shape) => void> = {
     s.glow(0xf3a6ff, R * 2.6, 0, cy, -0.1)
   },
   nexus(s) {
-    // The portal nexus: a starry glass globe in copper rings, on a dark stone stand.
-    const r = Math.min(s.S * 0.3, 0.55)
-    const cy = 0.75 + r
-    s.box(shade(s.main, 0.8), s.S * 0.8, 0.14, s.S * 0.8)
-    s.tube(s.main, s.S * 0.2, s.S * 0.32, 0.3, 0, 0.14)
-    s.tube(s.main, 0.1, s.S * 0.2, 0.34, 0, 0.44)
-    s.ball(s.accent, r, 0, cy - r, 0, { ...lit(s.accent, 0.5), transparent: true, opacity: 0.8, roughness: 0.1 })
-    s.ball(0xffffff, r * 0.25, 0, cy - r * 0.25, 0, lit(0xffffff, 2))
-    s.hoop(s.main, r + 0.18, 0.07, 0, cy, 0)
-    s.hoop(s.trim, r + 0.07, 0.035, 0, cy, 0).rotation.set(0.5, 0.5, 0)
-    s.hoop(s.trim, r + 0.07, 0.035, 0, cy, 0).rotation.set(-0.6, -0.4, 0)
-    s.ring(s.trim, r + 0.1, 0.03, 0, cy)
-    // Sun rays under the globe and a crest on top.
-    for (let i = -2; i <= 2; i++) s.cone(s.trim, 0.05, 0.26, i * 0.1, cy - r - 0.36, 0.08).rotation.z = Math.PI + i * 0.3
-    s.octa(s.trim, 0.2, 0.28, 0.08, 0, cy + r + 0.16, 0)
-    s.glow(s.accent, r * 3.4, 0, cy, 0)
+    // The portal nexus: a thick stone ring that stands on a round base, with a bright field inside.
+    const R = Math.min(s.S * 0.36, 0.8)
+    const cy = 0.3 + R + 0.14
+    s.tube(shade(s.main, 0.8), s.S * 0.44, s.S * 0.5, 0.14)
+    s.tube(s.main, s.S * 0.3, s.S * 0.4, 0.16, 0, 0.14)
+    for (const x of [-1, 1]) s.box(s.main, 0.2, 0.4, 0.3, x * R * 0.8, 0.3)
+    s.hoop(s.main, R, 0.15, 0, cy, 0)
+    s.hoop(s.trim, R - 0.13, 0.05, 0, cy, 0.04)
+    s.cyl(s.accent, R - 0.14, 0.03, 0, cy - 0.015, 0, { ...lit(s.accent, 0.8), transparent: true, opacity: 0.8 }).rotation.x = Math.PI / 2
+    s.octa(s.trim, 0.2, 0.26, 0.12, 0, cy + R + 0.08, 0)
+    s.glow(s.accent, R * 2.2, 0, cy, 0)
   },
   crystalstand(s) {
     // A glass ball on a gold stand with scroll arms.
@@ -685,25 +729,22 @@ const BUILDERS: Record<Kind, (s: Shape) => void> = {
     }
   },
   spirittree(s) {
-    // The spirit tree: a twisted trunk with roots, a face, and thin leafy branches.
+    // The spirit tree: a thick twisted trunk with roots and a face, under a wide roof of leaves.
     const f = Math.min(Math.max(s.S / 3, 0.8), 1.3)
-    const wood = 0x7a5a3a
     for (let i = 0; i < 6; i++) {
       const a = i * 1.05
-      s.tube(wood, 0.1 * f, 0.05 * f, 0.9 * f, Math.cos(a) * 0.45 * f, -0.2 * f, Math.sin(a) * 0.45 * f).rotation.set(Math.sin(a) * 1.0, 0, -Math.cos(a) * 1.0)
+      s.tube(s.main, 0.1 * f, 0.05 * f, 0.9 * f, Math.cos(a) * 0.45 * f, -0.2 * f, Math.sin(a) * 0.45 * f).rotation.set(Math.sin(a) * 1.0, 0, -Math.cos(a) * 1.0)
     }
-    s.tube(wood, 0.3 * f, 0.44 * f, 1.0 * f)
-    s.tube(wood, 0.24 * f, 0.3 * f, 0.9 * f, 0.08 * f, 0.95 * f).rotation.z = -0.12
-    s.tube(wood, 0.16 * f, 0.24 * f, 0.7 * f, 0.12 * f, 1.75 * f).rotation.z = 0.1
+    s.tube(s.main, 0.3 * f, 0.44 * f, 1.0 * f)
+    s.tube(s.main, 0.24 * f, 0.3 * f, 0.9 * f, 0.08 * f, 0.95 * f).rotation.z = -0.12
+    s.tube(s.main, 0.16 * f, 0.24 * f, 0.7 * f, 0.12 * f, 1.75 * f).rotation.z = 0.1
     for (const x of [-1, 1]) s.ball(DARK, 0.05 * f, x * 0.11 * f + 0.05 * f, 1.25 * f, 0.26 * f)
     s.slab(DARK, 0.16 * f, 0.03 * f, 0.03, 0.05 * f, 1.08 * f, 0.3 * f)
-    const branches: [number, number, number][] = [[0.9, 2.2, 0.3], [-0.9, 2.3, -0.2], [0.5, 2.5, -0.6], [-0.5, 2.6, 0.6], [0.1, 2.8, 0]]
-    for (const [lean, y, turn] of branches) {
-      const len = 1.1 * f
-      const bx = Math.sin(lean) * len * 0.45 + 0.1 * f
-      s.tube(wood, 0.03 * f, 0.08 * f, len, bx, y * f - len * 0.2, turn * 0.6 * f).rotation.set(turn * 0.5, 0, -lean)
-      for (let j = 0; j < 3; j++) s.ball(shade(LEAF, 0.9 + j * 0.12), (0.26 - j * 0.03) * f, bx * (1.4 + j * 0.25), (y + 0.3 + j * 0.18) * f, turn * (0.8 + j * 0.2) * f, undefined, 0.75)
-    }
+    const leaves: [number, number, number, number, number][] = [
+      [0, 2.5, 0, 1.0, 1], [0.9, 2.3, 0.3, 0.75, 0.9], [-0.9, 2.4, -0.2, 0.75, 1.1], [0.3, 2.9, -0.7, 0.7, 1.05],
+      [-0.4, 2.7, 0.8, 0.7, 0.95], [0.1, 3.3, 0.1, 0.65, 1.1], [-0.2, 2.2, -0.9, 0.6, 0.9],
+    ]
+    for (const [x, y, z, r, tone] of leaves) s.ball(shade(s.accent, tone), r * f, x * f, y * f - r * f * 0.3, z * f, undefined, 0.8)
   },
   darkobelisk(s) {
     // The wilderness obelisk: a dark stone tower with a bright orb on top.
@@ -776,19 +817,16 @@ const BUILDERS: Record<Kind, (s: Shape) => void> = {
     s.ball(0xe08a2e, 0.06, s.W * 0.15, 0.75, 0)
     s.box(s.trim, s.W, 0.05, s.D, 0, 1.1)
   },
-  sphere(s) {
-    // The bathysphere: a brass ball with portholes, on feet.
-    const r = Math.min(s.S / 2, 0.85)
-    for (const a of TRIPOD) s.tube(shade(s.main, 0.7), 0.06, 0.1, 0.3, Math.cos(a) * r * 0.6, 0, Math.sin(a) * r * 0.6)
-    s.ball(s.main, r, 0, 0.2)
-    s.ring(shade(s.main, 0.75), r, 0.04, 0, 0.2 + r)
-    for (const a of [0, 1.2, -1.2]) {
-      const x = Math.sin(a) * r * 0.86
-      const z = Math.cos(a) * r * 0.86
-      s.hoop(shade(s.main, 0.7), r * 0.26, 0.03, x, 0.2 + r * 1.15, z).rotation.y = a
-      s.ball(0x9fd0ff, r * 0.22, x * 0.98, 0.2 + r * 1.15 - r * 0.22, z * 0.98, GLASS)
+  pool(s) {
+    // The bathysphere pool: an eight-sided stone edge around deep water, with a block on each corner.
+    const r = s.S / 2
+    s.prism(s.main, r, 0.34, 8)
+    s.prism(shade(s.main, 0.55), r * 0.86, 0.01, 8, 0, 0.34)
+    s.prism(s.accent, r * 0.84, 0.02, 8, 0, 0.35, 0, { ...GLASS, ...lit(s.accent, 0.25) })
+    for (let i = 0; i < 8; i++) {
+      const a = ((i + 0.5) * Math.PI) / 4
+      s.box(shade(s.main, 0.85), 0.16, 0.44, 0.16, Math.cos(a) * r * 0.93, 0, Math.sin(a) * r * 0.93)
     }
-    s.cyl(shade(s.main, 0.7), r * 0.3, 0.1, 0, 0.2 + r * 1.96)
   },
   pethouse(s) {
     const w = s.W * 0.84
