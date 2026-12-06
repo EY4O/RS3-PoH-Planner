@@ -125,7 +125,7 @@ kbd { font: 0.75rem ui-monospace, monospace; background: var(--panel-3); border:
 .no-labels .room-tag { display: none; }
 
 /* ---------- layout ---------- */
-.app { height: 100%; display: grid; grid-template-rows: auto auto 1fr auto auto; }
+.app { height: 100%; display: grid; grid-template-rows: auto auto 1fr auto; }
 .workspace { display: grid; grid-template-columns: 290px 1fr 320px; min-height: 0; }
 .app.no-left .workspace { grid-template-columns: 1fr 320px; }
 .app.no-right .workspace { grid-template-columns: 290px 1fr; }
@@ -135,7 +135,7 @@ kbd { font: 0.75rem ui-monospace, monospace; background: var(--panel-3); border:
 .brand { display: flex; align-items: center; gap: 0.4rem; }
 .logo { font-size: 1.5rem; color: var(--gold); line-height: 1; }
 .brand-name { font-weight: 700; letter-spacing: 0.02em; }
-.plans { position: relative; display: flex; align-items: center; }
+.plans-menu { position: relative; display: flex; align-items: center; }
 .plan-name { background: transparent; border-color: transparent; width: 13rem; font-weight: 600; }
 .plan-name:hover, .plan-name:focus { border-color: var(--line); background: var(--panel-2); }
 .dropdown { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 17rem; max-height: 70vh; overflow: auto; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.3rem; box-shadow: 0 10px 30px #0008; }
@@ -201,7 +201,10 @@ kbd { font: 0.75rem ui-monospace, monospace; background: var(--panel-3); border:
 .furn-card { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 0.3rem; border-bottom: 1px solid var(--line); padding: 0.15rem 0; cursor: grab; }
 .furn-card.locked .furn-name { color: var(--muted); }
 .furn-card.on { background: var(--active-bg); }
-.furn-pick { background: none; border: none; text-align: left; padding: 0.25rem; white-space: normal; display: flex; flex-direction: column; min-width: 0; }
+.furn-pick { background: none; border: none; text-align: left; padding: 0.25rem; white-space: normal; display: grid; grid-template-columns: 26px 1fr; column-gap: 0.45rem; align-items: center; min-width: 0; }
+.furn-icon { grid-row: 1 / span 2; width: 26px; height: 26px; object-fit: contain; }
+.furn-preview { position: fixed; z-index: 40; width: 264px; display: flex; flex-direction: column; gap: 0.15rem; padding: 0.5rem; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 30px #0008; pointer-events: none; font-size: 0.85rem; }
+.furn-preview img { display: block; max-width: 100%; height: 190px; object-fit: contain; margin: 0 auto 0.3rem; }
 .furn-pick:hover { background: var(--panel-2); }
 .furn-name { font-size: 0.85rem; }
 .furn-meta { font-size: 0.72rem; color: var(--muted); }
@@ -215,11 +218,15 @@ kbd { font: 0.75rem ui-monospace, monospace; background: var(--panel-3); border:
 .canvas.is-panning { cursor: grabbing; }
 .canvas.is-placing { cursor: crosshair; }
 .plot-bg { fill: var(--plot); }
+.plot-border { fill: #000; opacity: 0.5; }
+[data-theme='parchment'] .plot-border { opacity: 0.22; }
+.plot-work { fill: none; stroke: var(--grid-major); stroke-width: 0.12; pointer-events: none; }
 .grid-minor { stroke: var(--grid-minor); stroke-width: 0.04; fill: none; }
 .grid-major { stroke: var(--grid-major); stroke-width: 0.08; fill: none; }
 .room-below { fill: none; stroke: var(--below); stroke-width: 0.12; stroke-dasharray: 0.4 0.3; opacity: 0.7; }
 .room-g { cursor: move; }
 .room { fill: var(--room); stroke: var(--room-line); stroke-width: 0.14; }
+.room.floor-herringbone-light { fill: #6a5236; } .room.floor-herringbone-dark { fill: #43301f; }
 .room.floor-teak { fill: #5a4228; } .room.floor-mahogany { fill: #4a2a22; } .room.floor-paving, .room.floor-grey-flagstone { fill: #4a4a46; }
 .room.floor-red-flagstone, .room.floor-terracotta { fill: #5a3a30; } .room.floor-dark-stone { fill: #333338; } .room.floor-kitchen-tile, .room.floor-temple-tile { fill: #5a5548; }
 .room.floor-straw { fill: #5f5530; } .room.floor-mud { fill: #43362a; }
@@ -241,14 +248,20 @@ kbd { font: 0.75rem ui-monospace, monospace; background: var(--panel-3); border:
 .piece.selected { stroke: var(--gold-2); stroke-width: 0.16; }
 .piece.warn { stroke: var(--amber); stroke-width: 0.14; }
 .piece.bad { stroke: var(--red); stroke-width: 0.16; }
+/* Cobblestone paths: only the stones show; the frame shows on hover and when selected. */
+.piece.path { fill: transparent; }
+.piece.path:not(.selected):not(.warn):not(.bad) { stroke: transparent; }
+.piece-g:hover .piece.path:not(.selected):not(.warn):not(.bad) { stroke: var(--piece-line); stroke-dasharray: 0.2 0.15; }
+.stones { fill: #cdc6c0; stroke: #77726e; stroke-width: 0.03; pointer-events: none; }
+.stones.dark { fill: #6c6c73; stroke: #37373c; }
 .piece-label { font-size: 0.45px; fill: var(--piece-text); pointer-events: none; font-weight: 700; }
 .lod-far image { display: none; }
 .rot-mark { fill: none; stroke: var(--piece-text); stroke-width: 0.08; pointer-events: none; }
 .room-ghost { fill: #f3d27e33; stroke: var(--gold-2); stroke-width: 0.15; stroke-dasharray: 0.4 0.2; pointer-events: none; }
 .piece-ghost { fill: #f3d27e44; stroke: var(--gold-2); stroke-width: 0.1; pointer-events: none; }
 .box-select { fill: #6aa6e022; stroke: var(--blue); stroke-width: 0.08; stroke-dasharray: 0.3 0.2; pointer-events: none; }
-.placing-bar { position: absolute; left: 50%; top: 0.6rem; transform: translateX(-50%); background: #000c; border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.9rem; font-size: 0.8rem; white-space: nowrap; pointer-events: auto; }
-.stage-empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000a; border: 1px dashed var(--gold); color: var(--gold-2); border-radius: var(--radius); padding: 0.8rem 1.2rem; pointer-events: none; }
+.placing-bar { position: absolute; left: 50%; top: 0.6rem; transform: translateX(-50%); background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.9rem; box-shadow: 0 4px 14px #0006; font-size: 0.8rem; white-space: nowrap; pointer-events: auto; }
+.stage-empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--panel-2); border: 1px dashed var(--gold); color: var(--text); border-radius: var(--radius); padding: 0.8rem 1.2rem; pointer-events: none; }
 .view3d { position: absolute; inset: 0; }
 .view3d canvas { display: block; }
 .view3d.loading { display: grid; place-items: center; color: var(--muted); }
@@ -261,6 +274,8 @@ kbd { font: 0.75rem ui-monospace, monospace; background: var(--panel-3); border:
 .title-input { font-size: 1.05rem; font-weight: 700; background: transparent; border-color: transparent; padding: 0.1rem 0.25rem; margin-left: -0.25rem; }
 .title-input:hover, .title-input:focus { border-color: var(--line); background: var(--panel-2); }
 .piece-img { width: 48px; height: 48px; object-fit: contain; background: var(--panel-2); border-radius: 6px; }
+.piece-photo { display: block; margin-bottom: 0.6rem; padding: 0.4rem; background: var(--panel-2); border-radius: 6px; }
+.piece-photo img { display: block; width: 100%; height: 170px; object-fit: contain; }
 .piece-title { font-weight: 700; text-decoration: none; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.35rem; margin: 0.5rem 0; }
 .facts > div { background: var(--panel-2); border-radius: 6px; padding: 0.35rem 0.45rem; display: flex; flex-direction: column; }
@@ -321,7 +336,6 @@ details.sub summary { cursor: pointer; font-size: 0.85rem; color: var(--gold); }
 .issues .error .issue { color: var(--bad-fg); }
 .issues .warning .issue { color: var(--warn-fg); }
 
-.credit { font-size: 0.7rem; color: var(--muted); padding: 0.2rem 0.75rem; border-top: 1px solid var(--line); background: var(--panel); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- overlays ---------- */
 .ctx-menu { position: fixed; z-index: 50; min-width: 13rem; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.25rem; box-shadow: 0 10px 30px #000a; }
@@ -344,7 +358,6 @@ details.sub summary { cursor: pointer; font-size: 0.85rem; color: var(--gold); }
   .counters { gap: 0.2rem; }
   .counter { padding: 0.1rem 0.3rem; }
   .drawer-tools { margin-left: 0; flex-wrap: wrap; }
-  .credit { display: none; }
 }
 @media (max-width: 600px) {
   .counter-label { display: none; }
@@ -355,10 +368,16 @@ details.sub summary { cursor: pointer; font-size: 0.85rem; color: var(--gold); }
 @media print {
   body { overflow: visible; }
   .app { display: block; height: auto; }
-  .topbar, .toolbar, .workspace, .credit, .drawer-head, .toast { display: none !important; }
+  .topbar, .toolbar, .workspace, .drawer-head, .toast { display: none !important; }
   .drawer { max-height: none; border: none; }
   .drawer-body { overflow: visible; }
-  :root { background: #fff; color: #000; }
+  /* Print with dark text on white paper in each theme. */
+  :root, :root[data-theme] {
+    color-scheme: light; background: #fff; color: #000;
+    --bg: #fff; --panel: #fff; --panel-2: #f2f2f2; --panel-3: #e6e6e6; --line: #999;
+    --text: #000; --muted: #444; --gold: #5a3d00; --gold-2: #5a3d00; --red: #8f1d10; --amber: #7a4a00; --green: #1f5f22; --blue: #1d4f86;
+    --plans-bg: #eee; --plans-fg: #000; --ok-bg: #eee; --ok-fg: #000; --bad-bg: #eee; --bad-fg: #000; --warn-fg: #000;
+  }
   .table th { background: #fff; }
   .table input.have { border: none; }
 }
@@ -372,3 +391,12 @@ details.sub summary { cursor: pointer; font-size: 0.85rem; color: var(--gold); }
 .theme-name { font-weight: 700; }
 .setting { align-items: flex-start; margin: 0.35rem 0; }
 .setting input { margin-top: 0.2rem; }
+
+/* ---------- touch screens: larger targets for the small buttons ---------- */
+@media (pointer: coarse) {
+  .furn-card .wiki, .furn-card .add, .stepper button, .drawer-toggle { min-width: 2.25rem; min-height: 2.25rem; display: inline-grid; place-items: center; }
+}
+
+/* ---------- recovery screen (the planner could not show a plan) ---------- */
+.crash { max-width: 34rem; margin: 12vh auto; padding: 1.5rem; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.crash h1 { font-size: 1.2rem; margin: 0 0 0.5rem; }

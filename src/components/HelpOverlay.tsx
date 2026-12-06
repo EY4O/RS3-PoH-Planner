@@ -1,3 +1,6 @@
+import { useRef } from 'react'
+import { useModal } from './useModal'
+
 const KEYS: [string, string][] = [
   ['Click', 'Select a room or a piece'],
   ['Shift / Ctrl + click', 'Add to or remove from the selection'],
@@ -22,9 +25,11 @@ const KEYS: [string, string][] = [
 ]
 
 export default function HelpOverlay({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useModal(ref)
   return (
     <div className="modal-bg" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Help">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Help" tabIndex={-1} ref={ref}>
         <div className="row space">
           <h2>How to use the planner</h2>
           <button onClick={onClose} aria-label="Close">

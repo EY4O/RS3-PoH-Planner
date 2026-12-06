@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { FLOOR_LEVELS, FURNITURE_LIMITS, MAX_LEVEL, ROOM_LIMITS, limitForLevel } from '../data/rooms'
 import { TEMPLATES } from '../data/templates'
 import type { GameData } from '../lib/data'
 import type { SavedPlan } from '../lib/library'
+import CommitInput from './CommitInput'
 
 interface Props {
   name: string
@@ -51,14 +52,25 @@ function Counter({ label, n, limits, level, max }: { label: string; n: number; l
   )
 }
 
-export default function TopBar(p: Props) {
+export default memo(function TopBar(p: Props) {
   const [menu, setMenu] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!menu) return
     const close = (e: Event) => ref.current && e.target instanceof Node && !ref.current.contains(e.target) && setMenu(false)
+    // Escape closes the menu only (the planner must not also clear the selection).
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setMenu(false)
+      ref.current?.querySelector<HTMLElement>('[aria-label="My plans"]')?.focus()
+    }
     window.addEventListener('pointerdown', close, true)
-    return () => window.removeEventListener('pointerdown', close, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('pointerdown', close, true)
+      window.removeEventListener('keydown', key, true)
+    }
   }, [menu])
   const floorsAllowed = FLOOR_LEVELS.filter((l) => p.level >= l).length
   const nextFloor = FLOOR_LEVELS.find((l) => l > p.level)
@@ -74,16 +86,16 @@ export default function TopBar(p: Props) {
         <span className="logo">⌂</span>
         <span className="brand-name">House Planner</span>
       </div>
-      <div className="plans" ref={ref}>
-        <input className="plan-name" value={p.name} onChange={(e) => p.onName(e.target.value)} aria-label="Plan name" />
-        <button className="icon" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-label="My plans" title="My plans">
+      <div className="plans-menu" ref={ref}>
+        <CommitInput className="plan-name" value={p.name} maxLength={60} onCommit={p.onName} aria-label="Plan name" />
+        <button className="icon" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-haspopup="menu" aria-label="My plans" title="My plans">
           ▾
         </button>
         {menu && (
           <div className="dropdown" role="menu">
             <div className="dd-label">My plans</div>
             {p.plans.map((s) => (
-              <button key={s.id} className={s.id === p.currentId ? 'on' : ''} onClick={act(() => p.onSwitchPlan(s.id))}>
+              <button role="menuitem" key={s.id} className={s.id === p.currentId ? 'on' : ''} onClick={act(() => p.onSwitchPlan(s.id))}>
                 <span>{s.plan.name || 'Untitled'}</span>
                 <span className="muted small">
                   {s.plan.rooms.length} rooms · {new Date(s.updated).toLocaleDateString()}
@@ -91,19 +103,19 @@ export default function TopBar(p: Props) {
               </button>
             ))}
             <hr />
-            <button onClick={act(() => p.onNewPlan(null))}>+ New plan (one room and the portal)</button>
+            <button role="menuitem" onClick={act(() => p.onNewPlan(null))}>+ New plan (one room and the portal)</button>
             <div className="dd-label">Start from a template</div>
             {TEMPLATES.map((t) => (
-              <button key={t.id} onClick={act(() => p.onNewPlan(t.id))} title={t.about}>
+              <button role="menuitem" key={t.id} onClick={act(() => p.onNewPlan(t.id))} title={t.about}>
                 <span>{t.name}</span>
                 <span className="muted small">level {t.level}</span>
               </button>
             ))}
             <hr />
-            <button onClick={act(p.onDuplicatePlan)}>Duplicate this plan</button>
-            <button onClick={act(p.onImport)}>Import a file…</button>
-            <button onClick={act(p.onExport)}>Export to a file</button>
-            <button className="danger" onClick={act(p.onDeletePlan)}>
+            <button role="menuitem" onClick={act(p.onDuplicatePlan)}>Duplicate this plan</button>
+            <button role="menuitem" onClick={act(p.onImport)}>Import a file…</button>
+            <button role="menuitem" onClick={act(p.onExport)}>Export to a file</button>
+            <button role="menuitem" className="danger" onClick={act(p.onDeletePlan)}>
               Delete this plan
             </button>
           </div>
@@ -111,7 +123,7 @@ export default function TopBar(p: Props) {
       </div>
       <label className="level-input" title="Your Construction level">
         <span>Level</span>
-        <input type="number" min={1} max={MAX_LEVEL} value={p.level} onChange={(e) => p.onLevel(Math.max(1, Math.min(MAX_LEVEL, Number(e.target.value) || 1)))} />
+        <CommitInput type="number" min={1} max={MAX_LEVEL} value={p.level} onCommit={(v) => p.onLevel(Math.max(1, Math.min(MAX_LEVEL, Math.round(Number(v)) || 1)))} />
       </label>
       <div className="counters">
         <Counter label="Rooms" n={p.rooms} limits={ROOM_LIMITS} level={p.level} max={25} />
@@ -140,4 +152,4 @@ export default function TopBar(p: Props) {
       </button>
     </header>
   )
-}
+})

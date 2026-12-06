@@ -171,7 +171,55 @@ export function wikiUrl(page: string): string {
   return `https://runescape.wiki/w/${encodeURIComponent(page.replace(/ /g, '_'))}`
 }
 
-/** Inventory picture of an item on the wiki. */
+/** Inventory picture of an item on the wiki. File names use "-" where the item name has "/". */
 export function wikiImage(name: string): string {
-  return `https://runescape.wiki/images/${encodeURIComponent(name.replace(/ /g, '_'))}.png`
+  return `https://runescape.wiki/images/${encodeURIComponent(name.replace(/ /g, '_').replace(/\//g, '-'))}.png`
+}
+
+/** Main picture of a furniture page (most are the in-game look): [file name, width, height]. */
+export type Picture = [string, number, number]
+
+export interface PictureFile {
+  pictures: Record<string, Picture>
+}
+
+/** Width of the picture that the hover preview and the details panel ask for (one size, so the browser caches it once). */
+export const PICTURE_WIDTH = 300
+
+/** A wiki picture at a display width. The wiki makes the small version; small files are used as they are. */
+export function wikiThumb(pic: Picture, width: number): string {
+  const file = encodeURIComponent(pic[0])
+  return pic[1] <= width ? `https://runescape.wiki/images/${file}` : `https://runescape.wiki/images/thumb/${file}/${width}px-${file}`
+}
+
+interface PageImageRow {
+  title: string
+  pageimage?: string
+  original?: { width: number; height: number }
+}
+
+/** Get the main picture of each furniture page. Names with no picture are not in the result. */
+export async function fetchPictures(names: string[], fetchFn: FetchFn = fetch, signal?: AbortSignal): Promise<Record<string, Picture>> {
+  const out: Record<string, Picture> = {}
+  const BATCH = 50
+  for (let i = 0; i < names.length; i += BATCH) {
+    const titles = names.slice(i, i + BATCH).join('|')
+    const url = `${WIKI_API}?action=query&prop=pageimages&piprop=name%7Coriginal&pilimit=${BATCH}&redirects=1&format=json&formatversion=2&origin=*&titles=${encodeURIComponent(titles)}`
+    const res = await fetchFn(url, { signal })
+    if (!res.ok) throw new Error(`Wiki picture request failed: HTTP ${res.status}`)
+    const json = (await res.json()) as { query?: { pages?: PageImageRow[]; normalized?: { from: string; to: string }[]; redirects?: { from: string; to: string }[] } }
+    if (!json.query?.pages) throw new Error('Wiki picture request returned no data')
+    // The wiki can change a title (normalize it or follow a redirect): map it back to our name.
+    const back = new Map<string, string>()
+    for (const r of json.query.redirects ?? []) back.set(r.to, r.from)
+    for (const n of json.query.normalized ?? []) back.set(n.to, n.from)
+    const original = (title: string) => {
+      const a = back.get(title) ?? title
+      return back.get(a) ?? a
+    }
+    for (const p of json.query.pages) {
+      if (p.pageimage && p.original) out[original(p.title)] = [p.pageimage, p.original.width, p.original.height]
+    }
+  }
+  return out
 }

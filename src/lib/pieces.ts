@@ -1,5 +1,5 @@
-import { PLOT_SIZE, ROOM_BY_ID, type RoomShape } from '../data/rooms'
-import { estimateFootprint, isTree, type Footprint } from '../data/sizes'
+import { BUILD_AREA, ROOM_BY_ID, inBuildArea, type RoomShape } from '../data/rooms'
+import { estimateFootprint, isTree, type ExactSize, type Footprint } from '../data/sizes'
 import type { Furniture } from '../data/wiki'
 import { insideTiles, roomDoors } from './walls'
 import { overlaps, roomName, roomRect, roomSize, type Issue, type Piece, type PlacedRoom, type Plan, type Rect, type Rotation } from './plan'
@@ -87,35 +87,53 @@ function touchesAnyRoom(plan: Plan, floor: number, r: Rect): boolean {
 /**
  * First free spot for a new piece inside the room, or outdoors on the ground floor
  * when room is null. Returns null when there is no space.
+ * With `near` (a copy of a piece): try the turn of that piece first, and take the free spot
+ * that is nearest to it.
  */
-export function findFreeSpot(plan: Plan, room: PlacedRoom | null, name: string, sizeOf: SizeOf): { x: number; y: number; rot: Rotation } | null {
+export function findFreeSpot(
+  plan: Plan,
+  room: PlacedRoom | null,
+  name: string,
+  sizeOf: SizeOf,
+  near?: { x: number; y: number; rot: Rotation },
+  outdoorFloor = 0,
+): { x: number; y: number; rot: Rotation } | null {
   const fp = sizeOf(name)
-  const floor = room?.floor ?? 0
-  const rr = room ? roomRect(room) : { x: 0, y: 0, w: PLOT_SIZE, h: PLOT_SIZE }
+  const floor = room?.floor ?? outdoorFloor
+  const rr = room ? roomRect(room) : { x: BUILD_AREA.x0, y: BUILD_AREA.y0, w: BUILD_AREA.w, h: BUILD_AREA.h }
   const fits = (rect: Rect) => (room ? tilesOf(rect).every(([tx, ty]) => roomHasTile(room, tx, ty)) : !touchesAnyRoom(plan, floor, rect))
   const others = plan.pieces.filter((p) => p.floor === floor)
   // Keep the tiles just inside each open doorway free, if there is space.
   const doorTiles = new Set<string>()
   if (room && !fp.overlay && !fp.wall) for (const d of roomDoors(room)) if (d.kind === 'door') for (const [x, y] of insideTiles(room, d)) doorTiles.add(`${x},${y}`)
   const blocksDoor = (r: Rect) => doorTiles.size > 0 && tilesOf(r).some(([x, y]) => doorTiles.has(`${x},${y}`))
+  const rots: Rotation[] = near ? [near.rot, ((near.rot + 90) % 360) as Rotation] : [0, 90]
+  const free = (rect: Rect) =>
+    !others.some((o) => {
+      const ofp = sizeOf(o.name)
+      // Floor covers can go under anything; wall items only clash with wall items.
+      if (fp.overlay || ofp.overlay) return fp.overlay && ofp.overlay && overlaps(pieceRect(o, sizeOf), rect)
+      if (fp.wall !== ofp.wall) return false
+      return overlaps(pieceRect(o, sizeOf), rect)
+    })
   for (const strict of doorTiles.size ? [true, false] : [false])
-  for (const rot of [0, 90] as Rotation[]) {
-    const { w, h } = pieceSize(fp, rot)
-    for (let y = rr.y; y + h <= rr.y + rr.h; y++) {
-      for (let x = rr.x; x + w <= rr.x + rr.w; x++) {
-        const rect = { x, y, w, h }
-        if (!fits(rect) || (strict && blocksDoor(rect))) continue
-        const clash = others.some((o) => {
-          const ofp = sizeOf(o.name)
-          // Floor covers can go under anything; wall items only clash with wall items.
-          if (fp.overlay || ofp.overlay) return fp.overlay && ofp.overlay && overlaps(pieceRect(o, sizeOf), rect)
-          if (fp.wall !== ofp.wall) return false
-          return overlaps(pieceRect(o, sizeOf), rect)
-        })
-        if (!clash) return { x, y, rot }
+    for (const rot of rots) {
+      const { w, h } = pieceSize(fp, rot)
+      let best: { x: number; y: number; rot: Rotation } | null = null
+      let bestD = Infinity
+      for (let y = rr.y; y + h <= rr.y + rr.h; y++) {
+        for (let x = rr.x; x + w <= rr.x + rr.w; x++) {
+          const d = near ? Math.abs(x - near.x) + Math.abs(y - near.y) : 0
+          if (d >= bestD) continue
+          const rect = { x, y, w, h }
+          if (!fits(rect) || (strict && blocksDoor(rect)) || !free(rect)) continue
+          if (!near) return { x, y, rot }
+          best = { x, y, rot }
+          bestD = d
+        }
       }
+      if (best) return best
     }
-  }
   return null
 }
 
@@ -123,14 +141,13 @@ export function findFreeSpot(plan: Plan, room: PlacedRoom | null, name: string, 
 export function pieceIssues(plan: Plan, sizeOf: SizeOf): Issue[] {
   const issues: Issue[] = []
   const rects = plan.pieces.map((p) => ({ p, r: pieceRect(p, sizeOf), fp: sizeOf(p.name) }))
-  const reported = new Set<string>()
   for (let i = 0; i < rects.length; i++) {
     const a = rects[i]
     const { p, r, fp } = a
     const where = p.roomId ? plan.rooms.find((x) => x.id === p.roomId) : null
     const label = `${p.name}${where ? ` (${roomName(where)})` : ''}`
-    if (r.x < 0 || r.y < 0 || r.x + r.w > PLOT_SIZE || r.y + r.h > PLOT_SIZE) {
-      issues.push({ severity: 'error', ids: [p.id], floor: p.floor, message: `${label} is outside the plot.` })
+    if (!inBuildArea(r)) {
+      issues.push({ severity: 'error', ids: [p.id], floor: p.floor, message: `${label} is outside the working area of the plot. You cannot build on the dark border tiles.` })
       continue
     }
     if (!where && touchesAnyRoom(plan, p.floor, r)) {
@@ -153,9 +170,6 @@ export function pieceIssues(plan: Plan, sizeOf: SizeOf): Issue[] {
       if (b.p.floor !== p.floor || !overlaps(r, b.r)) continue
       const clash = fp.overlay || b.fp.overlay ? fp.overlay && b.fp.overlay : fp.wall === b.fp.wall
       if (!clash) continue
-      const key = [p.id, b.p.id].sort().join()
-      if (reported.has(key)) continue
-      reported.add(key)
       issues.push({ severity: 'error', ids: [p.id, b.p.id], floor: p.floor, message: `${label} overlaps ${b.p.name}.` })
     }
   }
@@ -175,8 +189,11 @@ export function rotatePiecesWithRoom(pieces: Piece[], room: PlacedRoom, sizeOf: 
   })
 }
 
-/** Footprint lookup: player size, then exact size (game data), then the estimate. Cached per name. */
-export function makeSizeOf(byName: Map<string, Furniture>, exact: Record<string, [number, number]>, custom: Record<string, [number, number]>): SizeOf {
+/**
+ * Footprint lookup: player size, then exact size (game data), then the estimate. Cached per name.
+ * The game data also says if a piece goes on a wall or is a floor cover; that replaces the guess from the name.
+ */
+export function makeSizeOf(byName: Map<string, Furniture>, exact: Record<string, ExactSize>, custom: Record<string, [number, number]>): SizeOf {
   const cache = new Map<string, Footprint>()
   return (name: string): Footprint => {
     const hit = cache.get(name)
@@ -185,7 +202,9 @@ export function makeSizeOf(byName: Map<string, Furniture>, exact: Record<string,
     const est = estimateFootprint(f ?? { name, category: '', subcategory: '' })
     const c = custom[name]
     const x = exact[name]
-    const out: Footprint = c ? { ...est, w: c[0], h: c[1], source: 'custom' } : x ? { ...est, w: x[0], h: x[1], source: 'exact' } : est
+    const kind = x?.[2]
+    const base: Footprint = kind === undefined ? est : { ...est, wall: kind === 1, overlay: kind === 2 }
+    const out: Footprint = c ? { ...base, w: c[0], h: c[1], source: 'custom' } : x ? { ...base, w: x[0], h: x[1], source: 'exact' } : base
     cache.set(name, out)
     return out
   }

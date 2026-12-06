@@ -16,14 +16,23 @@ export default function ContextMenu({ x, y, items, onClose }: { x: number; y: nu
       if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return
       onClose()
     }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return onClose()
+      // Arrow keys move through the items.
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      e.preventDefault()
+      e.stopPropagation()
+      const items = [...(ref.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [])]
+      const at = items.indexOf(document.activeElement as HTMLElement)
+      items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus()
+    }
     window.addEventListener('pointerdown', close, true)
-    window.addEventListener('keydown', key)
+    window.addEventListener('keydown', key, true)
     window.addEventListener('blur', onClose)
-    ref.current?.querySelector('button')?.focus()
+    ref.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus()
     return () => {
       window.removeEventListener('pointerdown', close, true)
-      window.removeEventListener('keydown', key)
+      window.removeEventListener('keydown', key, true)
       window.removeEventListener('blur', onClose)
     }
   }, [onClose])

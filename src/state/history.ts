@@ -40,9 +40,10 @@ function reducer<T>(s: State<T>, a: Action<T>): State<T> {
     case 'cancel':
       return s.base !== null ? { ...s, present: s.base, base: null } : s
     case 'undo': {
-      const base = s.base ?? s.present
-      if (s.past.length === 0) return s.base !== null ? { ...s, present: base, base: null } : s
-      return { past: s.past.slice(0, -1), present: s.past[s.past.length - 1], future: [base, ...s.future], base: null }
+      // During an open gesture (a drag), undo only stops the gesture: the value goes back to its start.
+      if (s.base !== null) return { ...s, present: s.base, base: null }
+      if (s.past.length === 0) return s
+      return { past: s.past.slice(0, -1), present: s.past[s.past.length - 1], future: [s.present, ...s.future], base: null }
     }
     case 'redo':
       if (s.future.length === 0) return s

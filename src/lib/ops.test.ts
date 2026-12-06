@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { TEMPLATES, buildTemplate } from '../data/templates'
-import { estimateFootprint, type Footprint } from '../data/sizes'
+import { FLOOR_STYLE_BY_ID, FURNITURE_LIMITS, ROOM_BY_ID, ROOM_LIMITS, limitForLevel } from '../data/rooms'
+import { estimateFootprint, type ExactSize, type Footprint } from '../data/sizes'
 import { rowToFurniture, type FurnitureFile } from '../data/wiki'
 import furnJson from '../../public/data/furniture.json'
+import sizesJson from '../../public/data/sizes.json'
 import { deleteSelection, duplicateSelection, moveSelection, rotateSelection, scopePlan } from './ops'
-import { makeSizeOf, pieceRect } from './pieces'
+import { makeSizeOf, pieceIssues, pieceRect } from './pieces'
 import { emptyPlan, overlaps, placementIssues, roomRect, shoppingList, starterPlan, type Piece, type PlacedRoom, type Plan } from './plan'
 import { decodeShare, encodeShare } from './share'
 import { roomDoors, wallIssues } from './walls'
@@ -99,15 +101,27 @@ describe('doorways and walls', () => {
 })
 
 describe('templates', () => {
-  it('use furniture names that exist on the wiki and have no errors', () => {
-    const so = makeSizeOf(byName, {}, {})
-    for (const t of TEMPLATES) {
-      for (const r of t.rooms) for (const [name] of r.furniture) expect(byName.has(name), name).toBe(true)
-      const p = buildTemplate(t, so)
-      expect(placementIssues(p).filter((i) => i.severity === 'error'), t.name).toEqual([])
-      expect(wallIssues(p, so).filter((i) => i.severity === 'error'), t.name).toEqual([])
-    }
-  })
+  // Templates are checked with the exact sizes and placement kinds from the game data.
+  const so = makeSizeOf(byName, (sizesJson as unknown as { sizes: Record<string, ExactSize> }).sizes, {})
+  for (const t of TEMPLATES) {
+    it(`${t.name}: follows the game rules, the level and the limits`, () => {
+      const p = buildTemplate(t)
+      for (const q of p.pieces) {
+        const f = byName.get(q.name)
+        expect(f, q.name).toBeDefined()
+        expect(f!.level ?? 0, q.name).toBeLessThanOrEqual(t.level)
+      }
+      for (const r of p.rooms) {
+        expect(ROOM_BY_ID[r.type].level, r.type).toBeLessThanOrEqual(t.level)
+        expect(FLOOR_STYLE_BY_ID[r.floorStyle].level, r.floorStyle).toBeLessThanOrEqual(t.level)
+      }
+      expect(p.rooms.length).toBeLessThanOrEqual(limitForLevel(ROOM_LIMITS, t.level))
+      expect(p.pieces.length).toBeLessThanOrEqual(limitForLevel(FURNITURE_LIMITS, t.level))
+      // No errors and no warnings: nothing overlaps, sticks out, blocks a doorway or has a closed-off room.
+      expect([...placementIssues(p), ...pieceIssues(p, so), ...wallIssues(p, so)].map((i) => i.message)).toEqual([])
+      expect(p.pieces.filter((q) => q.name.startsWith('House portal')).length).toBe(1)
+    })
+  }
 })
 
 describe('sizes', () => {

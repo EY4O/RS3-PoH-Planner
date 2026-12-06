@@ -9,7 +9,7 @@
   <a href="https://ko-fi.com/looneth"><img src="https://img.shields.io/badge/Ko--fi-Support-FF813F?logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
 </p>
 
-RS3 House Planner is a free web app for the player-owned house after the July 2026 rework. Place any of the 12 room shapes on the 48×48 plot over three floors, put furniture where you want it, and get a full shopping list: every material with its Grand Exchange price, room and floor-style coins, plans, the highest Construction level you need and the total gold. It checks your plan against the game's rules and the room and furniture limits for your level. Furniture and prices sync live from the [RuneScape Wiki](https://runescape.wiki/). There's no account and no server: your plans live in your browser. Open it at **[poh.eternalpose.io](https://poh.eternalpose.io/)**.
+RS3 House Planner is a free web app for the player-owned house after the July 2026 rework. Place any of the 12 room shapes on the 48×48 plot over three floors, put furniture where you want it, and get a full shopping list: every material with its Grand Exchange price, room and floor-style coins, plans, the highest Construction level you need and the total gold. It checks your plan against the game's rules and the room and furniture limits for your level. The edge tiles of the plot, where the game doesn't let you build, are marked on the grid. Furniture and prices sync live from the [RuneScape Wiki](https://runescape.wiki/). There's no account and no server: your plans live in your browser. Open it at **[poh.eternalpose.io](https://poh.eternalpose.io/)**.
 
 ![The planner: room catalog, the plot with a skilling house, and the room details](docs/images/hero.png)
 
@@ -22,9 +22,9 @@ RS3 House Planner is a free web app for the player-owned house after the July 20
 - 💰 **The full bill** — materials, GE price each, room coins, floor styles, plans, Construction XP and total gold, for the whole house, one floor or one room. Tick off what you already have.
 - 📏 **Your level's limits** — rooms, furniture and floors counted against your Construction level, with the level that raises each cap. Rooms and furniture you can't build yet are marked.
 - 🚪 **Doorways that line up** — right-click a red door mark to make it a window or a wall. The planner warns when doorways don't meet, when furniture blocks one, or when an upper-floor door opens onto thin air.
-- 🧊 **3D preview** — press **3** to walk around the house in 3D: walls with door gaps and windows, floors, stairs and furniture.
+- 🧊 **3D preview** — press **3** to walk around the house in 3D: walls with door gaps and windows, floors, stairs, and furniture with a simple shape for each type (beds, tables, bookcases, trees, portals and more) in the colour of its material. Garden cobblestone paths are drawn stone by stone, with their real curved, diagonal and end shapes, in 2D and in 3D.
 - ↶ **Edits you can take back** — undo and redo, multi-select, box select, duplicate, right-click menus and keyboard shortcuts for everything.
-- 📂 **Several plans** — keep as many houses as you like, start from a template, and share a plan with a short link.
+- 📂 **Several plans** — keep as many houses as you like, start from one of four templates (a starter home, a prayer and skilling house, a teleport and PvM hub, and an endgame house) laid out around the wiki's house guide, and share a plan with a short link.
 
 ## 📸 Screenshots
 

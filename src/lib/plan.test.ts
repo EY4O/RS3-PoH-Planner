@@ -60,28 +60,42 @@ describe('shoppingList', () => {
 })
 
 describe('placementIssues', () => {
+  // Rooms in these tests count from (8, 8), in the working area of the plot.
+  const at = (p: TestRoom = {}) => room({ ...p, x: 8 + (p.x ?? 0), y: 8 + (p.y ?? 0) })
+
+  it('keeps rooms off the border tiles of the plot (west 1, north 2, east 2, south 1)', () => {
+    const msgs = (x: number, y: number) => placementIssues(plan([room({ x, y })])).map((i) => i.message)
+    // A Square is 8×8. The working area is x 1..45 and y 2..46.
+    expect(msgs(1, 2)).toEqual([])
+    expect(msgs(38, 39)).toEqual([])
+    expect(msgs(0, 10)[0]).toMatch(/border tiles/)
+    expect(msgs(10, 1)[0]).toMatch(/border tiles/)
+    expect(msgs(39, 10)[0]).toMatch(/border tiles/)
+    expect(msgs(10, 40)[0]).toMatch(/border tiles/)
+  })
+
   it('allows adjoining rooms and flags overlap and small gaps', () => {
-    expect(placementIssues(plan([room({}), room({ x: 8 })]))).toEqual([])
-    expect(placementIssues(plan([room({}), room({ x: 10 })]))).toEqual([])
-    expect(placementIssues(plan([room({}), room({ x: 4 })]))[0].message).toMatch(/overlaps/)
-    expect(placementIssues(plan([room({}), room({ x: 9 })]))[0].message).toMatch(/1 tile apart/)
+    expect(placementIssues(plan([at({}), at({ x: 8 })]))).toEqual([])
+    expect(placementIssues(plan([at({}), at({ x: 10 })]))).toEqual([])
+    expect(placementIssues(plan([at({}), at({ x: 4 })]))[0].message).toMatch(/overlaps/)
+    expect(placementIssues(plan([at({}), at({ x: 9 })]))[0].message).toMatch(/1 tile apart/)
     // Rooms that touch only at a corner (as in a 2×2 block of rooms) are allowed.
-    expect(placementIssues(plan([room({}), room({ x: 8, y: 8 })]))).toEqual([])
-    expect(placementIssues(plan([room({}), room({ x: 9, y: 8 })]))[0].ids).toHaveLength(2)
-    expect(placementIssues(plan([room({ x: 44 })]))[0].message).toMatch(/outside/)
+    expect(placementIssues(plan([at({}), at({ x: 8, y: 8 })]))).toEqual([])
+    expect(placementIssues(plan([at({}), at({ x: 9, y: 8 })]))[0].ids).toHaveLength(2)
+    expect(placementIssues(plan([at({ x: 44 })]))[0].message).toMatch(/outside/)
   })
 
   it('needs stairs below upper floors and same type on the second floor', () => {
-    expect(placementIssues(plan([room({}), room({ floor: 1 })])).some((i) => /no room on the ground floor has stairs/.test(i.message))).toBe(true)
-    const ok = plan([room({ stairs: true }), room({ floor: 1, stairs: true }), room({ floor: 2 })])
+    expect(placementIssues(plan([at({}), at({ floor: 1 })])).some((i) => /no room on the ground floor has stairs/.test(i.message))).toBe(true)
+    const ok = plan([at({ stairs: true }), at({ floor: 1, stairs: true }), at({ floor: 2 })])
     expect(placementIssues(ok).filter((i) => i.severity === 'error')).toEqual([])
-    const bad = plan([room({ stairs: true }), room({ floor: 1, stairs: true }), room({ floor: 2, type: 'cross' })])
+    const bad = plan([at({ stairs: true }), at({ floor: 1, stairs: true }), at({ floor: 2, type: 'cross' })])
     expect(placementIssues(bad).some((i) => /same room type/.test(i.message))).toBe(true)
   })
 
   it('rotates hallways', () => {
-    expect(placementIssues(plan([room({ type: 'hallway', rot: 90 }), room({ x: 8 })]))).toEqual([])
-    expect(placementIssues(plan([room({ type: 'hallway', rot: 0 }), room({ x: 4 })]))).toEqual([])
+    expect(placementIssues(plan([at({ type: 'hallway', rot: 90 }), at({ x: 8 })]))).toEqual([])
+    expect(placementIssues(plan([at({ type: 'hallway', rot: 0 }), at({ x: 4 })]))).toEqual([])
   })
 })
 

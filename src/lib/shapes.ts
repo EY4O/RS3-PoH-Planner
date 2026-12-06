@@ -1,4 +1,4 @@
-import type { Door, RoomShape } from '../data/rooms'
+import type { RoomShape } from '../data/rooms'
 
 /** Outline of a room shape as points, in tiles, before rotation, with top-left at (0,0). Clockwise. */
 export function shapePoints(shape: RoomShape, w: number, h: number): [number, number][] {
@@ -23,9 +23,4 @@ export function shapePoints(shape: RoomShape, w: number, h: number): [number, nu
 /** SVG path of a room shape, in tiles, before rotation, with top-left at (0,0). */
 export function shapePath(shape: RoomShape, w: number, h: number): string {
   return 'M' + shapePoints(shape, w, h).map(([x, y]) => `${x},${y}`).join(' L') + ' Z'
-}
-
-/** SVG path of the door marks of a room, in the same space as shapePath. */
-export function doorsPath(doors: Door[]): string {
-  return doors.map(([x, y, o]) => (o === 'h' ? `M${x - 1},${y} H${x + 1}` : `M${x},${y - 1} V${y + 1}`)).join(' ')
 }

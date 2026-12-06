@@ -31,6 +31,8 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = { theme: 'hearth', pictures: true, labels: true, costOpen: false }
 
 const KEY = 'poh-settings-v1'
+/** Key of the wiki data that the browser keeps (see lib/data.ts). */
+export const WIKI_CACHE_KEY = 'poh-wiki-cache-v1'
 
 export function loadSettings(): Settings {
   try {
@@ -58,7 +60,7 @@ export function saveSettings(s: Settings) {
 /** Remove the wiki data saved in this browser, so the next start loads it fresh. */
 export function clearWikiCache() {
   try {
-    localStorage.removeItem('poh-wiki-cache-v1')
+    localStorage.removeItem(WIKI_CACHE_KEY)
   } catch {
     // ignore
   }

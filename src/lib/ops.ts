@@ -1,9 +1,10 @@
 // Pure plan operations. Each takes a plan and returns a new plan (no mutation).
-import { PLOT_SIZE } from '../data/rooms'
+import { BUILD_AREA, DEFAULT_FLOOR_STYLE, inBuildArea } from '../data/rooms'
 import { findFreeSpot, pieceRect, roomForRect, roomHasTile, rotatePiecesWithRoom, type SizeOf } from './pieces'
 import { gap, newId, overlaps, roomRect, stackedAbove, type Piece, type PlacedRoom, type Plan, type Rect, type Rotation } from './plan'
 
-const turn = (r: Rotation): Rotation => ((r + 90) % 360) as Rotation
+/** The next turn, 90° clockwise. */
+export const turn = (r: Rotation): Rotation => ((r + 90) % 360) as Rotation
 
 /** The room that holds a piece: the room with all its tiles, else the room with its centre tile, else null. */
 export function roomForPiece(plan: Plan, p: Pick<Piece, 'x' | 'y' | 'rot' | 'name' | 'floor'>, sizeOf: SizeOf): PlacedRoom | null {
@@ -44,6 +45,8 @@ export function moveSelection(plan: Plan, ids: Set<string>, dx: number, dy: numb
   if (dx === 0 && dy === 0) return plan
   const rooms = roomsToMove(plan, ids)
   const freePieces = new Set(plan.pieces.filter((q) => ids.has(q.id) && !(q.roomId && rooms.has(q.roomId))).map((q) => q.id))
+  // Nothing in the plan has these ids (for example after an undo): no change, so no undo step.
+  if (rooms.size === 0 && freePieces.size === 0) return plan
   const next: Plan = {
     ...plan,
     rooms: plan.rooms.map((r) => (rooms.has(r.id) ? { ...r, x: r.x + dx, y: r.y + dy } : r)),
@@ -66,21 +69,21 @@ export function rotateSelection(plan: Plan, ids: Set<string>, sizeOf: SizeOf): P
     free.add(q.id)
     return { ...q, rot: turn(q.rot) }
   })
+  if (rooms.size === 0 && free.size === 0) return plan
   const next = { ...plan, rooms: plan.rooms.map((r) => (rooms.has(r.id) ? { ...r, rot: turn(r.rot) } : r)), pieces }
   return settle(next, free, sizeOf)
 }
 
 /** Delete the selected rooms (and their furniture) and pieces. */
 export function deleteSelection(plan: Plan, ids: Set<string>): Plan {
-  return {
-    ...plan,
-    rooms: plan.rooms.filter((r) => !ids.has(r.id)),
-    pieces: plan.pieces.filter((q) => !ids.has(q.id) && !(q.roomId && ids.has(q.roomId))),
-  }
+  const rooms = plan.rooms.filter((r) => !ids.has(r.id))
+  const pieces = plan.pieces.filter((q) => !ids.has(q.id) && !(q.roomId && ids.has(q.roomId)))
+  if (rooms.length === plan.rooms.length && pieces.length === plan.pieces.length) return plan
+  return { ...plan, rooms, pieces }
 }
 
 function roomFits(rect: Rect, floor: number, others: PlacedRoom[]): boolean {
-  if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > PLOT_SIZE || rect.y + rect.h > PLOT_SIZE) return false
+  if (!inBuildArea(rect)) return false
   return others.every((o) => {
     if (o.floor !== floor) return true
     const orr = roomRect(o)
@@ -127,7 +130,8 @@ export function duplicateSelection(plan: Plan, ids: Set<string>, sizeOf: SizeOf)
   for (const q of plan.pieces) {
     if (!ids.has(q.id) || (q.roomId && ids.has(q.roomId))) continue
     const room = plan.rooms.find((r) => r.id === q.roomId) ?? null
-    const res = addPieces(next, q.name, room, 1, sizeOf, q.floor)
+    // The copy keeps the turn of the original and goes to the nearest free place.
+    const res = addPieces(next, q.name, room, 1, sizeOf, q.floor, q)
     next = res.plan
     full ||= res.full
     out.push(...res.ids)
@@ -136,14 +140,22 @@ export function duplicateSelection(plan: Plan, ids: Set<string>, sizeOf: SizeOf)
 }
 
 /** Add n pieces of one furniture to a room (or outdoors on `floor`), each in the first free space. */
-export function addPieces(plan: Plan, name: string, room: PlacedRoom | null, n: number, sizeOf: SizeOf, floor = 0): { plan: Plan; ids: string[]; full: boolean } {
+export function addPieces(
+  plan: Plan,
+  name: string,
+  room: PlacedRoom | null,
+  n: number,
+  sizeOf: SizeOf,
+  floor = 0,
+  near?: Pick<Piece, 'x' | 'y' | 'rot'>,
+): { plan: Plan; ids: string[]; full: boolean } {
   let next = plan
   let full = false
   const ids: string[] = []
   for (let i = 0; i < n; i++) {
-    const spot = findFreeSpot(next, room, name, sizeOf)
+    const spot = findFreeSpot(next, room, name, sizeOf, near, room ? room.floor : floor)
     if (!spot) full = true
-    const base = room ? { x: room.x, y: room.y } : { x: 0, y: 0 }
+    const base = room ? { x: room.x, y: room.y } : { x: BUILD_AREA.x0, y: BUILD_AREA.y0 }
     const q: Piece = { id: newId(), name, floor: room?.floor ?? floor, x: spot?.x ?? base.x, y: spot?.y ?? base.y, rot: spot?.rot ?? 0, roomId: room?.id ?? null }
     next = { ...next, pieces: [...next.pieces, q] }
     ids.push(q.id)
@@ -159,7 +171,7 @@ export function placePiece(plan: Plan, name: string, floor: number, x: number, y
 }
 
 export function placeRoom(plan: Plan, type: string, floor: number, x: number, y: number, rot: Rotation, sizeOf: SizeOf): { plan: Plan; id: string } {
-  const r: PlacedRoom = { id: newId(), type, floor, x, y, rot, stairs: false, floorStyle: 'wood' }
+  const r: PlacedRoom = { id: newId(), type, floor, x, y, rot, stairs: false, floorStyle: DEFAULT_FLOOR_STYLE }
   const next = { ...plan, rooms: [...plan.rooms, r] }
   return { plan: settle(next, new Set(next.pieces.filter((q) => !q.roomId && q.floor === floor).map((q) => q.id)), sizeOf), id: r.id }
 }

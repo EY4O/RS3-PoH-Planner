@@ -5,29 +5,40 @@ React 19, TypeScript and Vite. The 3D preview uses three.js and loads only when 
 ## Layout
 
 ```
-src/App.tsx                 The editor: state, undo history, actions, keyboard, layout
-src/App.css                 Design tokens and all styles (dark theme, narrow-screen and print rules)
+src/App.tsx                 The editor: view state, selection, actions, keyboard, layout
+src/App.css                 Design tokens, the 5 themes and all styles (narrow-screen, touch and print rules)
 src/components/Canvas.tsx   The 2D plot: camera (zoom, pan, pinch), rooms, pieces, drag, box select, drop
-src/components/View3D.tsx   The 3D preview (three.js)
+src/components/View3D.tsx   The 3D preview (three.js). It draws a frame only when something changes
+src/components/furniture3d.ts  The 3D furniture shapes, made from boxes, cylinders, cones and spheres
 src/components/Catalog.tsx  Rooms and Furniture tabs on the left
-src/components/RoomPanel.tsx, PiecePanel.tsx   The details panel on the right
+src/components/Toolbar.tsx  The row of tools above the plot
+src/components/RoomPanel.tsx, PiecePanel.tsx, OverviewPanel.tsx   The details panel on the right
 src/components/CostDrawer.tsx                  The cost panel and the Issues tab
-src/components/TopBar.tsx   Plan name, My plans menu, level, limit counters, sync, Share, help
-src/components/ContextMenu.tsx, HelpOverlay.tsx
+src/components/TopBar.tsx   Plan name, My plans menu, level, limit counters, sync, Share, settings, help
+src/components/SettingsPanel.tsx, HelpOverlay.tsx, ContextMenu.tsx
+src/components/CommitInput.tsx   Text and number fields that change the plan one time (on Enter or blur)
+src/components/useModal.ts       Focus handling for the dialogs
+src/components/ErrorBoundary.tsx Recovery screen if a plan cannot be shown
 src/data/rooms.ts           Room types, doorway marks, floor styles and level limits (from the wiki's Build mode page)
-src/data/sizes.ts           Furniture footprint estimates
-src/data/templates.ts       Starter templates
-src/data/wiki.ts            Wiki Bucket API and GE price fetch and parse
-src/lib/plan.ts             Plan model, placement rules, shopping list, starter plan
+src/data/sizes.ts           Furniture footprint estimates (used only where the game data has no size)
+src/data/templates.ts       The 4 house templates, with a planned position for each piece
+src/data/wiki.ts            Wiki Bucket API, GE price and picture fetch and parse
+src/lib/plan.ts             Plan model, placement rules, shopping list, starter plan, checks for imported plans
 src/lib/pieces.ts           Furniture footprints, room tiles, free spots, furniture rules
 src/lib/walls.ts            Doorway positions and doorway rules
+src/lib/issues.ts           All problems of a plan in one list
 src/lib/ops.ts              Pure edit operations (move, turn, duplicate, delete, add)
-src/lib/library.ts          Saved plans in localStorage
+src/lib/paths.ts            Cobblestone path shapes and their stones (used by the 2D plot and the 3D view)
+src/lib/furnitureLook.ts    Which 3D shape and colours a furniture name gets (no three.js, so tests can run it)
+src/lib/library.ts          Saved plans in localStorage, with a merge so two tabs do not overwrite each other
 src/lib/share.ts            Compressed share links
 src/lib/data.ts             Loading stored data, the browser cache and the live wiki sync
+src/lib/camera.ts, csv.ts, shapes.ts, settings.ts, download.ts, useEvent.ts   Small helpers
 src/state/history.ts        Undo and redo (a drag is one step)
-scripts/sync-data.ts        Writes public/data/furniture.json and prices.json from the wiki
-public/data/                Stored wiki data (the fallback when the wiki can't be reached)
+src/state/usePlanLibrary.ts The open plan, its history, saving, and the My plans actions
+scripts/sync-data.ts        Writes public/data/furniture.json, prices.json and pictures.json from the wiki
+scripts/export-sizes.py     Writes public/data/sizes.json from a copy of the game cache
+public/data/                Stored wiki and game data (the fallback when the wiki can't be reached)
 ```
 
 ## Commands
@@ -43,7 +54,7 @@ npm run sync-data   # refresh public/data from the wiki
 
 ## Exact furniture sizes
 
-`public/data/sizes.json` maps a furniture name to `[width, depth]` in tiles. Those sizes replace the estimates in `src/data/sizes.ts`; a name that is not in the file keeps its estimate. The sizes come from the object definitions in the game cache.
+`public/data/sizes.json` maps a furniture name to `[width, depth, kind]` in tiles. The kind is 0 for a normal piece, 1 for a piece that goes on a wall and 2 for a floor cover (rugs, paths, grass); it is left out where the game data is not clear, and the planner then guesses from the name. Those sizes replace the estimates in `src/data/sizes.ts`; a name that is not in the file keeps its estimate. The sizes come from the object definitions in the game cache.
 
 To refresh the file after a game update:
 

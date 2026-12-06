@@ -172,7 +172,7 @@ def skip_model_morphs(b: Buf, varbit_bytes: int) -> None:
 def parse_loc(data: bytes) -> dict | None:
     """Return the fields we use, or None if the definition cannot be read."""
     b = Buf(data)
-    r = {"name": None, "w": 1, "h": 1, "actions": [], "params": {}}
+    r = {"name": None, "w": 1, "h": 1, "actions": [], "params": {}, "types": set()}
     try:
         while not b.eof():
             op = b.u8()
@@ -180,7 +180,7 @@ def parse_loc(data: bytes) -> dict | None:
                 break
             if op in (1, 5):
                 for _ in range(b.u8()):
-                    b.u8()
+                    r["types"].add(b.u8())
                     for _ in range(b.u8()):
                         b.bigsmart()
                 if op == 5:
@@ -262,6 +262,23 @@ def parse_loc(data: bytes) -> dict | None:
 HOUSE_PARAM = 4550
 
 
+#: Placement kind of a piece, from the model types of its object.
+NORMAL, WALL, FLOOR = 0, 1, 2
+
+
+def placement(types: set[int]) -> int:
+    """22 = floor decoration (rugs, paths, grass); 4 to 8 = wall decoration (paintings, cobwebs)."""
+    if types and types <= {22}:
+        return FLOOR
+    if types and types <= {4, 5, 6, 7, 8}:
+        return WALL
+    return NORMAL
+
+
+#: {lower-case name: {(w, h): {placement kinds}}}, filled by read_house_locs.
+KINDS: dict[str, dict[tuple[int, int], set[int]]] = defaultdict(lambda: defaultdict(set))
+
+
 def read_house_locs(cache: Path) -> tuple[dict[str, list[tuple[int, int]]], int, int]:
     """Return ({lower-case name: [(w, h), ...]}, objects read, objects not readable)."""
     db = sqlite3.connect(f"file:{cache.as_posix()}?mode=ro", uri=True)
@@ -275,7 +292,9 @@ def read_house_locs(cache: Path) -> tuple[dict[str, list[tuple[int, int]]], int,
             if loc is None:
                 failed += 1
             elif loc["name"] and (HOUSE_PARAM in loc["params"] or "Move" in loc["actions"]):
-                groups[loc["name"].strip().lower()].append((loc["w"], loc["h"]))
+                key = loc["name"].strip().lower()
+                groups[key].append((loc["w"], loc["h"]))
+                KINDS[key][(loc["w"], loc["h"])].add(placement(loc["types"]))
     db.close()
     return groups, total, failed
 
@@ -293,6 +312,11 @@ ALIASES = {
 ONE_TILE_BASES = {"stone trim", "wood trim"}
 
 TILE = re.compile(r"(\d+)-tile")
+
+#: Cobblestone paths: the game has 7 objects with one name (five 2x2, one 1x2, one 4x4) and no
+#: variant name. An in-game picture with the tile grid shows which variant is which: the curved
+#: piece is the large one, and the end piece is the narrow one (its stones go over its sides).
+PATH_SIZES = {"curved": (4, 4), "end": (1, 2)}
 
 
 def split_name(name: str) -> tuple[str, list[str]]:
@@ -313,9 +337,10 @@ def area(s: tuple[int, int]) -> tuple[int, int]:
 
 
 def match_all(names: list[str], groups: dict[str, list[tuple[int, int]]]):
-    """Return ({name: (w, h)}, {name: rule}, [names with no exact size])."""
+    """Return ({name: (w, h)}, {name: rule}, [names with no exact size], {name: object name})."""
     out: dict[str, tuple[int, int]] = {}
     rule: dict[str, str] = {}
+    key_of: dict[str, str] = {}
     pending: dict[str, list[str]] = defaultdict(list)  # group key -> names that wait for elimination
 
     def group_key(base: str) -> str | None:
@@ -328,15 +353,21 @@ def match_all(names: list[str], groups: dict[str, list[tuple[int, int]]]):
         exact = groups.get(name.strip().lower())
         if exact and len(set(exact)) == 1:
             out[name], rule[name] = exact[0], "same name"
+            key_of[name] = name.strip().lower()
             continue
         base, quals = split_name(name)
         key = group_key(base)
         if key is None:
             continue
+        key_of[name] = key
         sizes = sorted(set(groups[key]), key=area)
         qual = " ".join(quals)
         tile = TILE.search(qual)
-        if len(sizes) == 1:
+        if base.endswith("cobblestone path") and quals:
+            want = PATH_SIZES.get(quals[0], (2, 2))
+            if want in sizes:
+                out[name], rule[name] = want, "variant by wiki picture"
+        elif len(sizes) == 1:
             out[name], rule[name] = sizes[0], "same name" if not quals else "variant, one size"
         elif base in ONE_TILE_BASES and (1, 1) in sizes:
             out[name], rule[name] = (1, 1), "variant by size"
@@ -385,7 +416,7 @@ def match_all(names: list[str], groups: dict[str, list[tuple[int, int]]]):
         if count_last[last] >= 3 and len(by_last[last]) == 1:
             out[name], rule[name] = next(iter(by_last[last])), "same type"
 
-    return out, rule, [n for n in names if n not in out]
+    return out, rule, [n for n in names if n not in out], key_of
 
 
 def main() -> int:
@@ -404,12 +435,23 @@ def main() -> int:
     if failed:
         print(f"WARNING: {failed} of {total} objects could not be read. The game format has possibly changed; "
               "compare the opcode table with rsmv (see the top of this file).")
-    sizes, rule, missing = match_all(names, groups)
+    sizes, rule, missing, key_of = match_all(names, groups)
 
+    # The third value is the placement kind (0 normal, 1 on a wall, 2 floor cover). It is left out
+    # when the objects of that name and size do not agree, or the size came from the "same type" rule.
+    rows: dict[str, list[int]] = {}
+    kinds = Counter()
+    for n in sorted(sizes):
+        row = list(sizes[n])
+        found = KINDS[key_of[n]][sizes[n]] if n in key_of and rule[n] != "same type" else set()
+        if len(found) == 1:
+            row.append(next(iter(found)))
+            kinds[row[2]] += 1
+        rows[n] = row
     out = {
-        "source": "RuneScape game cache, object definitions (width x length in tiles)",
+        "source": "RuneScape game cache, object definitions: [width, length, kind]. Kind: 0 normal, 1 on a wall, 2 floor cover.",
         "count": len(sizes),
-        "sizes": {n: list(sizes[n]) for n in sorted(sizes)},
+        "sizes": rows,
     }
     target = ROOT / "public" / "data" / "sizes.json"
     target.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
@@ -418,6 +460,7 @@ def main() -> int:
     print(f"Furniture with an exact size: {len(sizes)} of {len(names)}.")
     for r, c in Counter(rule.values()).most_common():
         print(f"  {c:4}  {r}")
+    print(f"Placement kind known: {sum(kinds.values())} (normal {kinds[NORMAL]}, wall {kinds[WALL]}, floor cover {kinds[FLOOR]}).")
     print(f"No exact size (the app keeps its estimate): {len(missing)}.")
     if args.report:
         for n in missing:

@@ -1,0 +1,294 @@
+// What a furniture piece looks like in the 3D preview: a shape kind and three colours.
+// The shape comes from the furniture type and name. The colours come from the material and
+// colour words in the name ("Mahogany gilded bed", "Blue candles").
+// This file has no three.js code, so tests can run it and the main bundle stays small.
+
+import { pathInfo, type PathInfo } from './paths'
+
+export type Kind =
+  // floor pieces
+  | 'bed' | 'table' | 'roundtable' | 'desk' | 'workbench' | 'chair' | 'throne' | 'bench' | 'stool'
+  | 'bookcase' | 'cabinet' | 'tallcabinet' | 'chest' | 'barrel' | 'screen' | 'clock' | 'organ'
+  | 'fireplace' | 'range' | 'campfire' | 'altar' | 'brazier' | 'lamp' | 'candles' | 'lectern' | 'cauldron' | 'sink'
+  | 'portal' | 'orb' | 'ring' | 'stand' | 'statue' | 'pedestal' | 'trophy' | 'case' | 'tank' | 'sphere' | 'pethouse'
+  | 'tree' | 'deadtree' | 'conifer' | 'plant' | 'bush' | 'mushroom' | 'hedge' | 'fence' | 'kerb' | 'gardenwall'
+  | 'fountain' | 'well' | 'castle' | 'rock' | 'obelisk' | 'headstone' | 'balloons' | 'presents' | 'pumpkin' | 'cannon'
+  | 'box'
+  // floor covers
+  | 'rug' | 'roundrug' | 'ground' | 'cobble'
+  // wall pieces
+  | 'painting' | 'shelf' | 'wallclock' | 'banner' | 'shield' | 'garland' | 'walllight' | 'plaque'
+
+export interface Look {
+  kind: Kind
+  /** Body colour (wood, stone, metal). */
+  main: number
+  /** Edges, legs, frames. Gold for gilded pieces. */
+  trim: number
+  /** Cloth, flowers, flames, liquids. */
+  accent: number
+  /** The name says tall, large, big or huge (a tall hedge, for example). */
+  tall: boolean
+  /** For kind 'cobble': the path variant and its stone layout. */
+  path?: PathInfo
+}
+
+/** Make a colour darker (f < 1) or lighter (f > 1). */
+export function shade(c: number, f: number): number {
+  const ch = (s: number) => Math.max(0, Math.min(255, Math.round(((c >> s) & 255) * f)))
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+const GOLD = 0xd9b23c
+const WOOD = 0xa07c50
+const STONE = 0x9a9488
+const LEAF = 0x4f9a48
+
+const MATERIALS: [RegExp, number][] = [
+  [/mahogany/, 0x6b2f22],
+  [/teak/, 0x9a6a3a],
+  [/\boak\b/, 0xb08a55],
+  [/eternal/, 0x5a4a7a],
+  [/driftwood|flotsam|floatsam/, 0x9b8f7a],
+  [/marble/, 0xe6e2da],
+  [/limestone/, 0xcfc3a0],
+  [/granite/, 0x8d8d92],
+  [/dark (cobble)?stone/, 0x4a4a4f],
+  [/light (cobble)?stone/, 0xc9c4b8],
+  [/\bstone\b|cobblestone/, STONE],
+  [/clay|terracotta/, 0xb5673f],
+  [/ceramic/, 0xd9d4c8],
+  [/sandcastle/, 0xd9c38a],
+  [/bronze/, 0xa5652a],
+  [/\biron\b/, 0x5f5f66],
+  [/steel/, 0x9aa1a8],
+  [/mithril/, 0x4a5a9a],
+  [/adamant/, 0x4a8a60],
+  [/\brune (armour|trophy)/, 0x4a9ab0],
+  [/dragon/, 0xa02a2a],
+  [/crystal/, 0x9fe0e8],
+  [/demonic/, 0x7a1f1f],
+  [/skeleton|\bbone/, 0xd8d2c0],
+  [/gilded|\bgold/, GOLD],
+  [/picket/, 0xe8e2d4],
+  [/crude|wooden|\bwood\b/, WOOD],
+]
+
+const COLOUR_WORDS: [RegExp, number][] = [
+  [/\bred\b|\bfire\b|blood|zamorak|chaos|chaotic|rose/, 0xb23a32],
+  [/\bblue\b|water|saradomin|cosmic|\bmind\b/, 0x3f6fc4],
+  [/\bgreen\b|nature|guthix|clover|swamp|bog/, 0x4f9a48],
+  [/purple|zaros|astral|lavender|\bsoul\b/, 0x8a55c4],
+  [/\bblack\b|death|bat\b|haunted|cobweb/, 0x2c2c30],
+  [/\bwhite\b|\bair\b|armadyl|\blaw\b/, 0xe6e6e0],
+  [/orange|pumpkin|hallowe'en/, 0xe08a2e],
+  [/yellow|sunflower|daffodil|\bbody\b/, 0xe0c040],
+  [/\bbrown\b|earth|cowhide|bandos/, 0x7a5a3a],
+  [/\bpink\b|party/, 0xe090b0],
+]
+
+function firstMatch(table: [RegExp, number][], text: string): number | null {
+  for (const [re, c] of table) if (re.test(text)) return c
+  return null
+}
+
+const TREE_LEAVES: [RegExp, number][] = [
+  [/magic/, 0x3fa0a8],
+  [/maple/, 0xc8782e],
+  [/yew/, 0x2f6a38],
+  [/willow/, 0x8ab85a],
+  [/spirit/, 0x7ac8a0],
+]
+
+function floorKind(n: string, category: string, sub: string): Kind {
+  if (/spirit tree/.test(n)) return 'tree'
+  if (/christmas tree|wintumber tree/.test(n)) return 'conifer'
+  if (/dead tree/.test(n)) return 'deadtree'
+  if (/\btree\b|sapling/.test(n)) return 'tree'
+  if (/hedge/.test(n)) return 'hedge'
+  if (/\btrim\b/.test(n)) return 'kerb'
+  if (/fence|railings|trellis/.test(n)) return 'fence'
+  if (/sandcastle/.test(n)) return 'castle'
+  if (/\bwall\b/.test(n) && sub === 'Garden Structures') return 'gardenwall'
+  if (/\bwell\b/.test(n)) return 'well'
+  if (/fountain/.test(n)) return 'fountain'
+  if (/fairy ring/.test(n)) return 'ring'
+  if (/nexus|crystal ball|crystal of power|ritual marker/.test(n)) return 'orb'
+  if (/jewellery box/.test(n)) return 'chest'
+  if (/portal/.test(n)) return 'portal'
+  if (/organ\b/.test(n)) return 'organ'
+  if (/balloon/.test(n)) return 'balloons'
+  if (/presents/.test(n)) return 'presents'
+  if (/pumpkin/.test(n)) return 'pumpkin'
+  if (/cannon/.test(n)) return 'cannon'
+  if (/headstone|tombstone|gravestone/.test(n)) return 'headstone'
+  if (/telescope/.test(n)) return 'cannon'
+  if (/cobweb/.test(n)) return 'garland'
+  if (/obelisk/.test(n)) return 'obelisk'
+  if (/\brock\b/.test(n)) return 'rock'
+  if (/cauldron/.test(n)) return 'cauldron'
+  if (/\bsink\b/.test(n)) return 'sink'
+  if (/fish tank|aquarium/.test(n)) return 'tank'
+  if (/bathysphere/.test(n)) return 'sphere'
+  if (/pet house|kennel/.test(n)) return 'pethouse'
+  if (/screen/.test(n)) return 'screen'
+  if (/sarcophagus/.test(n)) return 'chest'
+  if (/candle|candelabra/.test(n)) return 'candles'
+  if (/mushroom|deathcap|bogwart|morchella|marshtable/.test(n)) return 'mushroom'
+  if (/display case/.test(n)) return 'case'
+  if (/pedestal/.test(n)) return 'pedestal'
+  if (/statue|totem|toadtem|plushie|\bbust\b|unicorn|dummy|figurehead/.test(n)) return 'statue'
+  if (/armour stand/.test(n) || sub === 'Armour Stands') return 'stand'
+  if (/throne/.test(n)) return 'throne'
+  if (/stool/.test(n)) return 'stool'
+  if (/chair/.test(n)) return 'chair'
+  if (/workbench|clockmaker's bench|repair bench|repair stand|making stand|loom|spinning wheel|pottery|easel/.test(n)) return 'workbench'
+  if (/bench|sofa|settee/.test(n)) return 'bench'
+  if (/\bdesk\b/.test(n)) return 'desk'
+  if (/round table/.test(n)) return 'roundtable'
+  if (/barrel/.test(n)) return 'barrel'
+  if (/wardrobe|armour case|cape store|larder|toy box|costume/.test(n)) return 'tallcabinet'
+  if (/chest|\bbox\b|crate|\bsafe\b|trunk/.test(n)) return 'chest'
+  if (/drawers|dresser|cabinet|prawnbroker/.test(n)) return 'cabinet'
+  if (/\brange\b|oven|stove/.test(n)) return 'range'
+  if (/torch|brazier|burner|incense/.test(n)) return 'brazier'
+  if (/lamp|lantern|\blights?\b/.test(n)) return 'lamp'
+  if (/altar/.test(n)) return 'altar'
+  if (/\bbush\b|big fern/.test(n)) return 'bush'
+  if (/planter|flower|\bpots?\b/.test(n)) return 'plant'
+  switch (sub) {
+    case 'Beds': return 'bed'
+    case 'Tables': return 'table'
+    case 'Chairs': return 'chair'
+    case 'Bookcases': return 'bookcase'
+    case 'Shelves': return 'bookcase'
+    case 'Storage': return 'cabinet'
+    case 'Fireplaces': return 'fireplace'
+    case 'Cooking Fires & Ranges': return 'campfire'
+    case 'Altars & Burners': return 'altar'
+    case 'Lecterns': return 'lectern'
+    case 'Clocks': return 'clock'
+    case 'Teleport Portals': return 'portal'
+    case 'Plants & Vegetation': return 'plant'
+    case 'Trophies': return 'trophy'
+    case 'Display Items': return 'trophy'
+    case 'Crafting Stations': return 'workbench'
+    case 'Skilling Items': return 'workbench'
+    case 'Water Source': return 'fountain'
+    case 'Pets': return 'pethouse'
+    case 'Aquarium Diving Gear': return 'stand'
+  }
+  if (/table/.test(n)) return 'table'
+  if (/\bbed\b/.test(n)) return 'bed'
+  if (category === 'Lighting') return 'lamp'
+  return 'box'
+}
+
+function wallKind(n: string, sub: string): Kind {
+  if (/painting|portrait|\bmap\b|chart|certificate/.test(n)) return 'painting'
+  if (sub === 'Shelves' || /shelves|shelf/.test(n)) return 'shelf'
+  if (sub === 'Clocks' || /clock/.test(n)) return 'wallclock'
+  if (/bunting|garland|cobweb|wreath|balloons/.test(n)) return 'garland'
+  if (/banner|cape|tapestry/.test(n)) return 'banner'
+  if (/shield|dartboard/.test(n)) return 'shield'
+  if (/light|torch|lamp/.test(n)) return 'walllight'
+  if (/\bhead\b|mounted|trophy|plaque|sword|darklight|silverlight|excalibur|amulet|net\b/.test(n)) return 'plaque'
+  return 'painting'
+}
+
+const KIND_MAIN: Partial<Record<Kind, number>> = {
+  range: 0x3c3c42,
+  cauldron: 0x2c2c30,
+  fountain: STONE,
+  well: STONE,
+  altar: 0xcfc3a0,
+  statue: STONE,
+  pedestal: STONE,
+  obelisk: STONE,
+  headstone: 0x8d8d92,
+  rock: 0x7d7d80,
+  gardenwall: STONE,
+  kerb: STONE,
+  hedge: 0x3f7a3a,
+  bush: LEAF,
+  plant: 0xb5673f,
+  sphere: 0xb08d3c,
+  lamp: 0x3c3c42,
+  brazier: 0x5f5f66,
+  candles: 0xe8e2d0,
+  portal: 0x8a6440,
+  castle: 0xd9c38a,
+  pumpkin: 0xe08a2e,
+  cannon: 0x3c3c42,
+  shield: 0x9aa1a8,
+  walllight: 0x5f5f66,
+  stand: 0x9aa1a8,
+}
+
+const KIND_ACCENT: Partial<Record<Kind, number>> = {
+  bed: 0x9a3a3a,
+  throne: 0x9a2a2a,
+  altar: 0xe6e6e0,
+  portal: 0x8a5cf0,
+  orb: 0x8a5cf0,
+  ring: 0xd04a3a,
+  mushroom: 0xd04a3a,
+  cauldron: 0x5ac85a,
+  plant: 0xd86a8a,
+  rug: 0x8c3b3b,
+  roundrug: 0x8c3b3b,
+  ground: 0x5a8a44,
+  painting: 0x6a8fb0,
+  banner: 0x9a3a3a,
+  garland: 0xe0c040,
+  balloons: 0xd04a3a,
+  presents: 0xd04a3a,
+  tank: 0x4aa3d8,
+  fountain: 0x4aa3d8,
+  well: 0x4aa3d8,
+  sink: 0x4aa3d8,
+  case: 0xd9b23c,
+  trophy: 0xd9b23c,
+  candles: 0xece6d8,
+  plaque: 0x9aa1a8,
+}
+
+const UPRIGHT = new Set<Kind>(['hedge', 'fence', 'gardenwall', 'kerb'])
+
+/** Colour of each furniture category: the body colour of a plain box. */
+const CATEGORY: Record<string, number> = {
+  Furnishings: 0xc9a46a,
+  Functional: 0x6aa6e0,
+  Teleports: 0xa77fe0,
+  Decor: 0xe07f9a,
+  Garden: 0x6ac080,
+  Lighting: 0xf3d27e,
+}
+
+export function furnitureLook(name: string, category: string, subcategory: string, overlay: boolean, wall: boolean): Look {
+  const n = name.toLowerCase()
+  const path = pathInfo(name)
+  if (path) {
+    const main = path.dark ? 0x6c6c73 : 0xcdc6c0
+    return { kind: 'cobble', main, trim: shade(main, 0.62), accent: main, tall: false, path }
+  }
+  let kind = floorKind(n, category, subcategory)
+  // Fences, hedges and garden walls always stand up, also when the size data calls them a floor cover.
+  if (overlay && !UPRIGHT.has(kind)) kind = /grass|path|paving|cobblestone|flagstone/.test(n) ? 'ground' : /circular|round|ritual marker|plaque/.test(n) ? 'roundrug' : 'rug'
+  else if (wall && !overlay) kind = wallKind(n, subcategory)
+
+  const material = firstMatch(MATERIALS, n)
+  const colour = firstMatch(COLOUR_WORDS, n)
+  let main = material ?? KIND_MAIN[kind] ?? (kind === 'box' ? (CATEGORY[category] ?? 0xb0a080) : WOOD)
+  // A gilded wood piece keeps its wood body: gold goes on the trim.
+  const gilded = /gilded/.test(n)
+  if (gilded && material === GOLD) main = WOOD
+  let accent = colour ?? KIND_ACCENT[kind] ?? shade(main, 1.25)
+  if (kind === 'tree' || kind === 'conifer') accent = firstMatch(TREE_LEAVES, n) ?? LEAF
+  if (kind === 'ground') {
+    main = /grass/.test(n) ? 0x5a8a44 : (material ?? STONE)
+    accent = shade(main, 0.85)
+  }
+  if (kind === 'rug' || kind === 'roundrug') main = colour ?? KIND_ACCENT.rug!
+  return { kind, main, trim: gilded ? GOLD : shade(main, 0.62), accent, tall: /\b(tall|large|big|huge)\b/.test(n) }
+}

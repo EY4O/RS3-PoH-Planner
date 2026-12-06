@@ -1,8 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
-import { PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
+import { BUILD_AREA, PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
 import { wikiImage } from '../data/wiki'
 import { pieceSize, type SizeOf } from '../lib/pieces'
 import { roomName, roomSize, type Piece, type PlacedRoom, type Rotation } from '../lib/plan'
+import { pathInfo, pathStones, stonesPath, turnTransform } from '../lib/paths'
 import { shapePath } from '../lib/shapes'
 import { roomDoors } from '../lib/walls'
 import { DRAG_TYPE, fitCamera, MAX_S, MIN_S, zoomCamera, type Camera, type Placing } from '../lib/camera'
@@ -112,6 +113,8 @@ const PieceView = memo(function PieceView({
   selected,
   state,
   broken,
+  stones,
+  dark,
   onDown,
   onBroken,
   onHover,
@@ -121,6 +124,9 @@ const PieceView = memo(function PieceView({
   h: number
   overlay: boolean
   wall: boolean
+  /** For a cobblestone path: the SVG path of its stones (before the turn). */
+  stones?: string
+  dark?: boolean
   selected: boolean
   state: '' | 'bad' | 'warn'
   broken: boolean
@@ -129,6 +135,14 @@ const PieceView = memo(function PieceView({
   onHover: Props['onHover']
 }) {
   const s = Math.min(w, h) * 0.9
+  if (stones)
+    return (
+      <g className="piece-g" onPointerDown={(e) => onDown(e, piece.id)} onPointerEnter={() => onHover(piece.id)} onPointerLeave={() => onHover(null)}>
+        <title>{`${piece.name} (${w}×${h})`}</title>
+        <rect className={`piece path ${selected ? 'selected' : ''} ${state}`} x={piece.x + 0.05} y={piece.y + 0.05} width={w - 0.1} height={h - 0.1} rx={0.15} />
+        <path className={`stones ${dark ? 'dark' : ''}`} d={stones} transform={turnTransform(piece.x, piece.y, w, h, piece.rot)} />
+      </g>
+    )
   return (
     <g className="piece-g" onPointerDown={(e) => onDown(e, piece.id)} onPointerEnter={() => onHover(piece.id)} onPointerLeave={() => onHover(null)}>
       <title>{`${piece.name} (${w}×${h})`}</title>
@@ -234,13 +248,17 @@ export default function Canvas(props: Props) {
       spaceDown.current = e.type === 'keydown'
       if (e.type === 'keydown') e.preventDefault()
     }
+    // If the window loses focus while Space is down, no key-up arrives: stop the pan mode.
+    const onBlur = () => (spaceDown.current = false)
     svg.addEventListener('wheel', onWheel, { passive: false })
     window.addEventListener('keydown', onKey)
     window.addEventListener('keyup', onKey)
+    window.addEventListener('blur', onBlur)
     return () => {
       svg.removeEventListener('wheel', onWheel)
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKey)
+      window.removeEventListener('blur', onBlur)
     }
   }, [])
 
@@ -493,6 +511,11 @@ export default function Canvas(props: Props) {
         style={{ touchAction: 'none' }}
       >
         <rect className="plot-bg" x={0} y={0} width={PLOT_SIZE} height={PLOT_SIZE} />
+        {/* The border tiles where the game does not let you build: the plot minus the working area. */}
+        <path className="plot-border" fillRule="evenodd" d={`M0,0 H${PLOT_SIZE} V${PLOT_SIZE} H0 Z M${BUILD_AREA.x0},${BUILD_AREA.y0} H${BUILD_AREA.x1} V${BUILD_AREA.y1} H${BUILD_AREA.x0} Z`}>
+          <title>You cannot build on the border tiles of the plot</title>
+        </path>
+        <rect className="plot-work" x={BUILD_AREA.x0} y={BUILD_AREA.y0} width={BUILD_AREA.w} height={BUILD_AREA.h} />
         {gridLines}
         <g className="below-layer">
           {below.map((r) => (
@@ -510,9 +533,10 @@ export default function Canvas(props: Props) {
           {sortedPieces.map((q) => {
             const fp = sizeOf(q.name)
             const { w, h } = pieceSize(fp, q.rot)
+            const path = pathInfo(q.name)
             return (
               <g key={q.id} data-menu-id={q.id}>
-                <PieceView piece={q} w={w} h={h} overlay={fp.overlay} wall={fp.wall} selected={selection.has(q.id)} state={stateOf(q.id)} broken={!props.pictures || broken.has(q.name)} onDown={stableDown} onBroken={onBroken} onHover={onHover} />
+                <PieceView piece={q} w={w} h={h} overlay={fp.overlay} wall={fp.wall} stones={path ? stonesPath(pathStones(path, fp.w, fp.h)) : undefined} dark={path?.dark} selected={selection.has(q.id)} state={stateOf(q.id)} broken={!props.pictures || broken.has(q.name)} onDown={stableDown} onBroken={onBroken} onHover={onHover} />
               </g>
             )
           })}

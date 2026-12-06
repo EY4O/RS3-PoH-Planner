@@ -27,6 +27,27 @@ export interface RoomType {
 
 export const PLOT_SIZE = 48
 
+/**
+ * The game does not let you build on the tiles at the edge of the plot: 1 tile at the west
+ * and south edges, 2 tiles at the north and east edges. North is the top of the plan (y = 0).
+ */
+export const PLOT_BORDER = { west: 1, north: 2, east: 2, south: 1 }
+
+/** The working area of the plot (45×45 tiles): x0 <= x < x1 and y0 <= y < y1. */
+export const BUILD_AREA = {
+  x0: PLOT_BORDER.west,
+  y0: PLOT_BORDER.north,
+  x1: PLOT_SIZE - PLOT_BORDER.east,
+  y1: PLOT_SIZE - PLOT_BORDER.south,
+  w: PLOT_SIZE - PLOT_BORDER.west - PLOT_BORDER.east,
+  h: PLOT_SIZE - PLOT_BORDER.north - PLOT_BORDER.south,
+}
+
+/** Is all of the rectangle in the working area of the plot? */
+export function inBuildArea(r: { x: number; y: number; w: number; h: number }): boolean {
+  return r.x >= BUILD_AREA.x0 && r.y >= BUILD_AREA.y0 && r.x + r.w <= BUILD_AREA.x1 && r.y + r.h <= BUILD_AREA.y1
+}
+
 export const ROOM_TYPES: RoomType[] = [
   { id: 'square', name: 'Square', w: 8, h: 8, usable: '64', price: 1_000, level: 1, shape: 'rect', doors: [[4, 0, 'h'], [4, 8, 'h'], [0, 4, 'v'], [8, 4, 'v']] },
   { id: 'square-small', name: 'Square (small)', w: 4, h: 4, usable: '16', price: 10_000, level: 20, shape: 'rect', doors: [[2, 0, 'h'], [2, 4, 'h'], [0, 2, 'v'], [4, 2, 'v']] },
