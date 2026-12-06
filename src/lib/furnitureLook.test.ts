@@ -20,9 +20,13 @@ describe('furnitureLook', () => {
       ['Stone fireplace', 'Furnishings', 'Fireplaces', 'fireplace'],
       ['Steel range', 'Functional', 'Cooking Fires & Ranges', 'range'],
       ['Gilded altar', 'Functional', 'Altars & Burners', 'altar'],
-      ['Oak incense burners', 'Functional', 'Altars & Burners', 'brazier'],
-      ['House portal (wood)', 'Teleports', 'Teleport Portals', 'portal'],
-      ['Portal nexus', 'Teleports', 'Teleport Portals', 'orb'],
+      ['Oak incense burners', 'Functional', 'Altars & Burners', 'burner'],
+      ['House portal (wood)', 'Teleports', 'Teleport Portals', 'houseportal'],
+      ['Marble portal', 'Teleports', 'Teleport Portals', 'portal'],
+      ['Portal nexus', 'Teleports', 'Teleport Portals', 'nexus'],
+      ['Altar of war (furniture)', 'Functional', 'Miscellaneous', 'warsaltar'],
+      ['Combat dummy', 'Functional', 'Skilling Items', 'mat'],
+      ['Pile of arcane books (1)', 'Decor', 'Miscellaneous', 'bookpile'],
       ['Magic tree (furniture)', 'Garden', 'Plants & Vegetation', 'tree'],
       ['Tall box hedge (4-tile)', 'Garden', 'Garden Structures', 'hedge'],
       ['Picket fence (4-tile)', 'Garden', 'Garden Structures', 'fence'],
@@ -61,6 +65,6 @@ describe('furnitureLook', () => {
       const fp = estimateFootprint({ name, category, subcategory })
       return furnitureLook(name, category, subcategory, fp.overlay, fp.wall).kind === 'box'
     })
-    expect(plain.length / rows.length).toBeLessThan(0.1)
+    expect(plain.map((r) => r[0])).toEqual([])
   })
 })

@@ -40,6 +40,7 @@ export default function App() {
   const [canvasSize, setCanvasSize] = useState({ w: 800, h: 600 })
   const [mode, setMode] = useState<'2d' | '3d'>('2d')
   const [allFloors3d, setAllFloors3d] = useState(true)
+  const [roofs3d, setRoofs3d] = useState(false)
   const [settings, setSettings] = useState<Settings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(() => settings.costOpen)
@@ -589,6 +590,8 @@ export default function App() {
         onShowBelow={setShowBelow}
         allFloors={allFloors3d}
         onAllFloors={setAllFloors3d}
+        roofs={roofs3d}
+        onRoofs={setRoofs3d}
         zoomPct={zoomPct}
         onZoom={zoomBy}
         onFit={fitView}
@@ -641,7 +644,7 @@ export default function App() {
             />
           ) : (
             <Suspense fallback={<div className="view3d loading">Loading the 3D view…</div>}>
-              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} byCategory={byCategory} onSelect={select3d} />
+              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} roofs={roofs3d} byCategory={byCategory} onSelect={select3d} />
             </Suspense>
           )}
           {placing && (

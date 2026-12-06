@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { BUILD_AREA, PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
-import { furnitureLook } from '../lib/furnitureLook'
+import { furnitureLook, shade } from '../lib/furnitureLook'
 import { pieceRect, roomHasTile, type SizeOf } from '../lib/pieces'
-import type { Plan, PlacedRoom } from '../lib/plan'
+import { overlaps, roomRect, type Plan, type PlacedRoom } from '../lib/plan'
 import { shapePoints } from '../lib/shapes'
 import { roomDoors, rotatePoint } from '../lib/walls'
 import { buildFurniture, SHARED_GEOMETRY } from './furniture3d'
@@ -17,6 +17,8 @@ interface Props {
   allFloors: boolean
   sizeOf: SizeOf
   selection: Set<string>
+  /** Show roofs on the rooms that have no room above them. */
+  roofs: boolean
   byCategory: (name: string) => { category: string; subcategory: string }
   onSelect: (id: string | null) => void
 }
@@ -62,6 +64,106 @@ function wallSide(room: PlacedRoom | undefined, rect: { x: number; y: number; w:
   return sides[first]
 }
 
+const css = (c: number) => '#' + c.toString(16).padStart(6, '0')
+const floorTextures = new Map<string, THREE.Texture>()
+
+/**
+ * A drawn pattern for a floor style (planks, stone slabs, tiles). One picture covers 2 x 2 tiles
+ * and repeats. No picture files: the pattern is drawn on a small canvas.
+ */
+function floorTexture(style: string, base: number): THREE.Texture {
+  const hit = floorTextures.get(style)
+  if (hit) return hit
+  const N = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = N
+  const g = canvas.getContext('2d')!
+  let seed = style.length * 7919 + 13
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return seed / 0x7fffffff
+  }
+  g.fillStyle = css(base)
+  g.fillRect(0, 0, N, N)
+  const line = css(shade(base, 0.62))
+  if (/herringbone/.test(style)) {
+    // Short boards in a zigzag.
+    for (let cy = 0; cy < 8; cy++)
+      for (let cx = 0; cx < 8; cx++) {
+        g.fillStyle = css(shade(base, 0.9 + rand() * 0.22))
+        g.fillRect(cx * 16, cy * 16, 16, 16)
+        g.strokeStyle = line
+        g.beginPath()
+        const up = (cx + cy) % 2 === 1
+        g.moveTo(cx * 16, cy * 16 + (up ? 16 : 0))
+        g.lineTo(cx * 16 + 16, cy * 16 + (up ? 0 : 16))
+        g.stroke()
+      }
+  } else if (/wood|teak|mahogany/.test(style)) {
+    // Long boards with end joints.
+    for (let r = 0; r < 8; r++) {
+      let x = -Math.floor(rand() * 60)
+      while (x < N) {
+        const len = 50 + Math.floor(rand() * 50)
+        g.fillStyle = css(shade(base, 0.88 + rand() * 0.24))
+        g.fillRect(x, r * 16, len, 16)
+        g.fillStyle = line
+        g.fillRect(x + len - 1, r * 16, 1, 16)
+        x += len
+      }
+      g.fillStyle = line
+      g.fillRect(0, r * 16, N, 1)
+    }
+  } else if (/tile|terracotta/.test(style)) {
+    // Square tiles, four for each game tile.
+    for (let cy = 0; cy < 4; cy++)
+      for (let cx = 0; cx < 4; cx++) {
+        g.fillStyle = css(shade(base, ((cx + cy) % 2 ? 0.93 : 1.07) + rand() * 0.05))
+        g.fillRect(cx * 32 + 1, cy * 32 + 1, 30, 30)
+      }
+  } else if (/straw|mud/.test(style)) {
+    for (let i = 0; i < 420; i++) {
+      g.fillStyle = css(shade(base, 0.8 + rand() * 0.4))
+      g.fillRect(rand() * N, rand() * N, style === 'straw' ? 9 : 4, style === 'straw' ? 1.5 : 3)
+    }
+  } else {
+    // Stone slabs in rows, with mortar lines.
+    g.fillStyle = line
+    g.fillRect(0, 0, N, N)
+    for (let r = 0; r < 4; r++)
+      for (let c = -1; c < 2; c++) {
+        g.fillStyle = css(shade(base, 0.86 + rand() * 0.26))
+        g.fillRect(c * 64 + (r % 2 ? 32 : 0) + 1.5, r * 32 + 1.5, 61, 29)
+      }
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.repeat.set(0.5, 0.5)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  floorTextures.set(style, tex)
+  return tex
+}
+
+/** A roof for a rectangular room: four sloped sides that meet in a ridge. w and d include the overhang. */
+function hipRoof(w: number, d: number, h: number): THREE.BufferGeometry {
+  const x = w / 2
+  const z = d / 2
+  const rx = Math.max(0, (w - d) / 2)
+  const rz = Math.max(0, (d - w) / 2)
+  const A = [-x, 0, -z]
+  const B = [x, 0, -z]
+  const C = [x, 0, z]
+  const D = [-x, 0, z]
+  const R1 = [-rx, h, -rz]
+  const R2 = [rx, h, rz]
+  const tris = w >= d ? [A, B, R2, A, R2, R1, C, D, R1, C, R1, R2, B, C, R2, D, A, R1] : [D, A, R1, D, R1, R2, B, C, R2, B, R2, R1, A, B, R1, C, D, R2]
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tris.flat()), 3))
+  geo.computeVertexNormals()
+  return geo
+}
+
 /** Plot-space outline of a room. */
 function roomOutline(r: PlacedRoom): [number, number][] {
   const t = ROOM_BY_ID[r.type]
@@ -72,7 +174,7 @@ function roomOutline(r: PlacedRoom): [number, number][] {
 }
 
 /** Build the wall segments of a room edge, leaving gaps for doorways and windows. */
-function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THREE.Material, glassMat: THREE.Material) {
+function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THREE.Material, glassMat: THREE.Material, trimMat: THREE.Material) {
   const pts = roomOutline(r)
   const doors = roomDoors(r)
   for (let i = 0; i < pts.length; i++) {
@@ -95,9 +197,9 @@ function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THRE
       open.push([along - 1, along + 1, d.kind])
     }
     open.sort((a, b) => a[0] - b[0])
-    const seg = (from: number, to: number, y0: number, y1: number, mat: THREE.Material) => {
+    const seg = (from: number, to: number, y0: number, y1: number, mat: THREE.Material, thick = WALL_T) => {
       if (to - from < 0.01) return
-      const geo = new THREE.BoxGeometry(to - from, y1 - y0, WALL_T)
+      const geo = new THREE.BoxGeometry(to - from, y1 - y0, thick)
       const m = new THREE.Mesh(geo, mat)
       const mid = (from + to) / 2
       m.position.set(ax + ux * mid, base + (y0 + y1) / 2, ay + uy * mid)
@@ -105,23 +207,39 @@ function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THRE
       m.userData.id = r.id
       group.add(m)
     }
+    // A base board along each solid part of the wall, and a frame around each opening.
+    const FRAME = WALL_T + 0.08
+    const solid = (from: number, to: number) => {
+      seg(from, to, 0, WALL_H, wallMat)
+      seg(from, to, 0, 0.14, trimMat, WALL_T + 0.05)
+    }
     let at = 0
     for (const [from, to, kind] of open) {
-      seg(at, from, 0, WALL_H, wallMat)
+      solid(at, from)
       if (kind === 'window') {
         seg(from, to, 0, 0.9, wallMat)
-        seg(from, to, 0.9, 2.0, glassMat)
+        seg(from, to, 0, 0.14, trimMat, WALL_T + 0.05)
+        seg(from + 0.08, to - 0.08, 0.92, 1.96, glassMat, WALL_T * 0.5)
         seg(from, to, 2.0, WALL_H, wallMat)
+        seg(from - 0.06, to + 0.06, 0.84, 0.92, trimMat, WALL_T + 0.16)
+        seg(from, to, 1.96, 2.06, trimMat, FRAME)
+        seg(from, from + 0.08, 0.92, 1.96, trimMat, FRAME)
+        seg(to - 0.08, to, 0.92, 1.96, trimMat, FRAME)
+        seg((from + to) / 2 - 0.025, (from + to) / 2 + 0.025, 0.92, 1.96, trimMat, WALL_T + 0.02)
+        seg(from + 0.08, to - 0.08, 1.42, 1.47, trimMat, WALL_T + 0.02)
       } else {
         seg(from, to, 2.1, WALL_H, wallMat)
+        seg(from, from + 0.1, 0, 2.1, trimMat, FRAME)
+        seg(to - 0.1, to, 0, 2.1, trimMat, FRAME)
+        seg(from, to, 2.02, 2.14, trimMat, FRAME)
       }
       at = to
     }
-    seg(at, len, 0, WALL_H, wallMat)
+    solid(at, len)
   }
 }
 
-export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, byCategory, onSelect }: Props) {
+export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, roofs, byCategory, onSelect }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer
@@ -164,14 +282,22 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     controls.maxDistance = 160
     controls.update()
 
-    scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2e20, 1.6))
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2)
+    // Soft light from the sky, a warm sun with soft shadows, and a weak cool light from the other side.
+    scene.add(new THREE.HemisphereLight(0xe6edff, 0x57452f, 1.35))
+    const sun = new THREE.DirectionalLight(0xfff1dc, 2.3)
     sun.position.set(PLOT_SIZE + 20, 60, -10)
     sun.target.position.set(PLOT_SIZE / 2, 0, PLOT_SIZE / 2)
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
     Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 160 })
+    // Soft shadow edges. (The PCFSoftShadowMap type is not used: with it the ground was not drawn in a software renderer.)
+    sun.shadow.radius = 3
+    sun.shadow.bias = -0.0004
+    sun.shadow.normalBias = 0.03
     scene.add(sun, sun.target)
+    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.55)
+    fill.position.set(-20, 30, PLOT_SIZE + 30)
+    scene.add(fill)
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(PLOT_SIZE, PLOT_SIZE), new THREE.MeshStandardMaterial({ color: 0x4f7a3a }))
     ground.name = 'ground'
@@ -208,6 +334,9 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       dirty = true
     }
     ctx.current = { renderer, scene, camera, controls, house, marks, invalidate }
+    // The controls apply a wheel zoom inside their own event handler, so the frame loop does not
+    // see that change: draw a frame on each change that the controls report.
+    controls.addEventListener('change', invalidate)
 
     const resize = () => {
       const r = el.getBoundingClientRect()
@@ -248,6 +377,7 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      controls.removeEventListener('change', invalidate)
       controls.dispose()
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointerup', onUp)
@@ -300,6 +430,8 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       return m
     }
     const wallMat = mat(0xd8cdb8)
+    const trimMat = mat(0x6e5a44)
+    const roofMat = mat(0x8a4b3a, { side: THREE.DoubleSide, flatShading: true })
     const glass = mat(0x9fd0ff, { transparent: true, opacity: 0.35 })
     const maxFloor = allFloors ? 2 : floor
 
@@ -309,14 +441,14 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       const shape = new THREE.Shape(roomOutline(r).map(([x, y]) => new THREE.Vector2(x, y)))
       const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false })
       geo.rotateX(Math.PI / 2)
-      const slab = new THREE.Mesh(geo, mat(FLOOR_COLOURS[r.floorStyle] ?? 0x8a6440))
+      const slab = new THREE.Mesh(geo, mat(0xffffff, { map: floorTexture(r.floorStyle, FLOOR_COLOURS[r.floorStyle] ?? 0x8a6440) }))
       slab.position.y = base + 0.2
       slab.receiveShadow = true
       slab.castShadow = true
       slab.userData.id = r.id
       house.add(slab)
       const walls = new THREE.Group()
-      addWalls(walls, r, base + 0.2, wallMat, glass)
+      addWalls(walls, r, base + 0.2, wallMat, glass, trimMat)
       walls.children.forEach((w) => {
         w.castShadow = true
         w.receiveShadow = true
@@ -357,16 +489,40 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       g.position.set(rect.x + rect.w / 2, outdoors ? 0.012 : p.floor * STOREY + 0.2, rect.y + rect.h / 2)
       g.traverse((o) => {
         o.userData.id = p.id
+        if (!(o instanceof THREE.Mesh)) return
         o.castShadow = !fp.overlay || look.kind === 'cobble'
         o.receiveShadow = true
       })
       house.add(g)
     }
+    // Roofs: on each room that has no room on the floor above it.
+    if (roofs) {
+      for (const r of plan.rooms) {
+        if (r.floor > maxFloor) continue
+        const rect = roomRect(r)
+        if (plan.rooms.some((o) => o.floor === r.floor + 1 && o.floor <= maxFloor && overlaps(roomRect(o), rect))) continue
+        const top = r.floor * STOREY + 0.2 + WALL_H
+        let roof: THREE.Mesh
+        if (ROOM_BY_ID[r.type].shape === 'rect') {
+          roof = new THREE.Mesh(hipRoof(rect.w + 0.7, rect.h + 0.7, Math.min(rect.w, rect.h) * 0.32), roofMat)
+          roof.position.set(rect.x + rect.w / 2, top, rect.y + rect.h / 2)
+        } else {
+          const flat = new THREE.ExtrudeGeometry(new THREE.Shape(roomOutline(r).map(([x, y]) => new THREE.Vector2(x, y))), { depth: 0.25, bevelEnabled: false })
+          flat.rotateX(Math.PI / 2)
+          roof = new THREE.Mesh(flat, roofMat)
+          roof.position.y = top + 0.25
+        }
+        roof.castShadow = true
+        roof.receiveShadow = true
+        roof.userData.id = r.id
+        house.add(roof)
+      }
+    }
     c.renderer.shadowMap.needsUpdate = true
     c.invalidate()
     setBuilt((n) => n + 1)
     return () => mats.forEach((m) => m.dispose())
-  }, [plan, floor, allFloors, sizeOf, byCategory])
+  }, [plan, floor, allFloors, sizeOf, byCategory, roofs])
 
   // Outline the selected rooms and pieces. This does not build the house again.
   useEffect(() => {
