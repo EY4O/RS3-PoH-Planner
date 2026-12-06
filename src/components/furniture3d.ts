@@ -28,9 +28,14 @@ function stonesGeometry(info: PathInfo, w: number, d: number): THREE.BufferGeome
       const m = new THREE.Matrix4().compose(
         new THREE.Vector3(s.x - w / 2, height / 2, s.y - d / 2),
         new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -s.turn),
-        new THREE.Vector3(s.r * 2 * s.stretch, height, (s.r * 2) / s.stretch),
+        // A little smaller than on the 2D plan: with no outlines, stones that touch look like one slab.
+        new THREE.Vector3(s.r * 2 * s.stretch * 0.86, height, ((s.r * 2) / s.stretch) * 0.86),
       )
-      return STONE.clone().applyMatrix4(m)
+      const stone = STONE.clone().applyMatrix4(m)
+      // Each stone has its own shade (a vertex colour that the material colour is multiplied by).
+      const tone = 0.74 + ((i * 37) % 27) / 100
+      stone.setAttribute('color', new THREE.BufferAttribute(new Float32Array(stone.attributes.position.count * 3).fill(tone), 3))
+      return stone
     })
     geo = parts.length ? mergeGeometries(parts) : new THREE.BufferGeometry()
     parts.forEach((p) => p.dispose())
@@ -559,7 +564,7 @@ const BUILDERS: Record<Kind, (s: Shape) => void> = {
   },
   cobble(s) {
     if (!s.path) return
-    s.g.add(new THREE.Mesh(stonesGeometry(s.path, s.w, s.d), s.material(s.main)))
+    s.g.add(new THREE.Mesh(stonesGeometry(s.path, s.w, s.d), s.material(s.main, { vertexColors: true })))
   },
 
   // ---- wall pieces: flat against the back (-z), at eye height

@@ -11,7 +11,7 @@
 
 RS3 House Planner is a free web app for the player-owned house after the July 2026 rework. Place any of the 12 room shapes on the 48×48 plot over three floors, put furniture where you want it, and get a full shopping list: every material with its Grand Exchange price, room and floor-style coins, plans, the highest Construction level you need and the total gold. It checks your plan against the game's rules and the room and furniture limits for your level. The edge tiles of the plot, where the game doesn't let you build, are marked on the grid. Furniture and prices sync live from the [RuneScape Wiki](https://runescape.wiki/). There's no account and no server: your plans live in your browser. Open it at **[poh.eternalpose.io](https://poh.eternalpose.io/)**.
 
-![The planner: room catalog, the plot with a skilling house, and the room details](docs/images/hero.png)
+![The planner: furniture catalog, the plot with a prayer and skilling house, and the room details](docs/images/hero.png)
 
 ---
 
@@ -30,10 +30,10 @@ RS3 House Planner is a free web app for the player-owned house after the July 20
 
 | | |
 |---|---|
-| ![The cost panel](docs/images/readme-cost.png) **Cost panel** — every material with its GE price, what you still need to buy, and the total gold | ![The 3D preview](docs/images/readme-3d.png) **3D preview** — walls, doorways, floors and furniture, with orbit, pan and zoom |
-| ![The doorway menu](docs/images/readme-doorway.png) **Doorways** — right-click a door mark to make it a doorway, window or wall | ![A new plan](docs/images/readme-start.png) **A fresh start** — one Square and the house portal, as in the game |
+| ![The cost panel](docs/images/readme-cost.png) **Cost panel** — every material with its GE price, what you still need to buy, and the total gold | ![The 3D preview](docs/images/readme-3d.png) **3D preview** — walls, doorways, floors, furniture shapes and garden paths, with orbit, pan and zoom |
+| ![The doorway menu](docs/images/readme-doorway.png) **Doorways** — right-click a door mark to make it a doorway, window or wall | ![A new plan](docs/images/readme-start.png) **A fresh start** — one Square and the house portal, as in the game, with four templates to start from |
 
-<sub>Furniture shows its wiki picture when the wiki can be reached; the screenshots were taken offline, so pieces show their initials.</sub>
+<sub>Furniture pictures come from the RuneScape Wiki.</sub>
 
 ---
 
