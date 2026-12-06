@@ -107,10 +107,10 @@ export default memo(function Toolbar(p: Props) {
         </div>
       )}
       <div className="group seg-2">
-        <button className={p.mode === '2d' ? 'on' : ''} onClick={() => p.onMode('2d')} title="Edit on the 2D plan (3)" aria-pressed={p.mode === '2d'}>
+        <button className={p.mode === '2d' ? 'on' : ''} onClick={() => p.onMode('2d')} title="2D plan (3)" aria-pressed={p.mode === '2d'}>
           2D
         </button>
-        <button className={p.mode === '3d' ? 'on' : ''} onClick={() => p.onMode('3d')} title="3D preview (3)" aria-pressed={p.mode === '3d'}>
+        <button className={p.mode === '3d' ? 'on' : ''} onClick={() => p.onMode('3d')} title="3D view: look at the house and build in it (3)" aria-pressed={p.mode === '3d'}>
           3D
         </button>
       </div>

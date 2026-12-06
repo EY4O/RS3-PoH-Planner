@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { BUILD_AREA, PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
+import { DRAG_TYPE, type Placing } from '../lib/camera'
 import { applyMeasured, furnitureLook, shade, type MeasuredRow } from '../lib/furnitureLook'
 import type { ModelIndex } from '../lib/gameModels'
-import { pieceRect, roomHasTile, type SizeOf } from '../lib/pieces'
-import { overlaps, roomRect, type Plan, type PlacedRoom } from '../lib/plan'
+import { canPlace } from '../lib/issues'
+import { pieceRect, pieceSize, roomForRect, roomHasTile, type SizeOf } from '../lib/pieces'
+import { overlaps, roomRect, roomSize, type Plan, type PlacedRoom } from '../lib/plan'
 import { shapePoints } from '../lib/shapes'
 import { roomDoors, rotatePoint } from '../lib/walls'
-import { buildFurniture, SHARED_GEOMETRY } from './furniture3d'
+import { buildFurniture, SHARED_GEOMETRY, type MatFn } from './furniture3d'
 import { loadModels, modelGeometry } from './modelGeometry'
 
 interface Props {
@@ -24,7 +26,16 @@ interface Props {
   /** Game models from this PC, by furniture name. Null: use the drawn shapes. */
   models: ModelIndex | null
   byCategory: (name: string) => { category: string; subcategory: string }
+  /** The room or piece in the hand (selected in the catalog), or null. */
+  placing: Placing
   onSelect: (id: string | null) => void
+  /** Put the item in the hand at this tile (its top-left tile) on the current floor. */
+  onPlace: (x: number, y: number) => void
+  /** An item was dragged from the catalog and dropped at this plot position. */
+  onDrop: (data: string, x: number, y: number) => void
+  /** The selected items are dragged by this number of tiles from where the drag started. */
+  onDragMove: (ids: string[], dx: number, dy: number) => void
+  onDragEnd: (moved: boolean) => void
 }
 
 const STOREY = 3
@@ -214,7 +225,7 @@ function hipRoof(w: number, d: number, h: number): THREE.BufferGeometry {
 }
 
 /** Plot-space outline of a room. */
-function roomOutline(r: PlacedRoom): [number, number][] {
+function roomOutline(r: Pick<PlacedRoom, 'type' | 'rot' | 'x' | 'y'>): [number, number][] {
   const t = ROOM_BY_ID[r.type]
   return shapePoints(t.shape, t.w, t.h).map(([u, v]) => {
     const [x, y] = rotatePoint(u, v, t.w, t.h, r.rot)
@@ -288,7 +299,7 @@ function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THRE
   }
 }
 
-export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, roofs, models, byCategory, onSelect }: Props) {
+export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, roofs, models, byCategory, placing, onSelect, onPlace, onDrop, onDragMove, onDragEnd }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer
@@ -299,8 +310,14 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     house: THREE.Group
     /** Outlines of the selected items: built again when the selection changes (cheap). */
     marks: THREE.Group
+    /** The preview of the item in the hand. */
+    ghost: THREE.Group
     /** Draw one frame. The view draws only when something changed, not 60 times each second. */
     invalidate: () => void
+    /** The plot position under the pointer, on the floor surface of a storey. */
+    plotAt: (e: { clientX: number; clientY: number }, storey: number) => { x: number; y: number } | null
+    /** Put the preview under the pointer again (after the plan, the floor or the item changed). */
+    moveGhost: () => void
   } | null>(null)
   /** Counts the builds of the house, so the selection outlines are made again after each build. */
   const [built, setBuilt] = useState(0)
@@ -314,9 +331,10 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       live = false
     }
   }, [])
-  const onSelectRef = useRef(onSelect)
+  // The pointer handlers are made one time: they read the newest values from here.
+  const live = useRef({ plan, floor, sizeOf, selection, placing, onSelect, onPlace, onDragMove, onDragEnd })
   useEffect(() => {
-    onSelectRef.current = onSelect
+    live.current = { plan, floor, sizeOf, selection, placing, onSelect, onPlace, onDragMove, onDragEnd }
   })
 
   // Set up the renderer once.
@@ -388,11 +406,14 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     scene.add(house)
     const marks = new THREE.Group()
     scene.add(marks)
+    const ghost = new THREE.Group()
+    ghost.visible = false
+    scene.add(ghost)
     let dirty = true
     const invalidate = () => {
       dirty = true
     }
-    ctx.current = { renderer, scene, camera, controls, house, marks, invalidate }
+    ctx.current = { renderer, scene, camera, controls, house, marks, ghost, invalidate, plotAt: () => null, moveGhost: () => {} }
     // The controls apply a wheel zoom inside their own event handler, so the frame loop does not
     // see that change: draw a frame on each change that the controls report.
     controls.addEventListener('change', invalidate)
@@ -419,27 +440,138 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     }
     tick()
 
-    // Click (not drag) selects a room or a piece.
-    let down: { x: number; y: number } | null = null
-    const onDown = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY })
-    const onUp = (e: PointerEvent) => {
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return
+    // ---- Pointer: select, place and move ----
+    const raycaster = new THREE.Raycaster()
+    type At = { clientX: number; clientY: number }
+    const aim = (e: At) => {
       const r = renderer.domElement.getBoundingClientRect()
-      const ray = new THREE.Raycaster()
-      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera)
-      const hit = ray.intersectObjects(house.children, true).find((h) => h.object.userData.id)
-      onSelectRef.current(hit ? (hit.object.userData.id as string) : null)
+      raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera)
     }
-    renderer.domElement.addEventListener('pointerdown', onDown)
-    renderer.domElement.addEventListener('pointerup', onUp)
+    /** The plot position under the pointer, on the floor surface of a storey. */
+    const plotAt = (e: At, storey: number): { x: number; y: number } | null => {
+      aim(e)
+      const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -(storey * STOREY + 0.2)), new THREE.Vector3())
+      return hit ? { x: hit.x, y: hit.z } : null
+    }
+    const itemAt = (e: At): string | undefined => {
+      aim(e)
+      return raycaster.intersectObjects(house.children, true).find((h) => h.object.userData.id)?.object.userData.id as string | undefined
+    }
+
+    // The preview of the item in the hand: it follows the pointer, green where the game permits the item and red where it does not.
+    let pointerAt: At | null = null
+    let hover: { x: number; y: number } | null = null
+    let checked: { plan: Plan; key: string; ok: boolean } | null = null
+    const moveGhost = () => {
+      const { placing, plan, floor, sizeOf } = live.current
+      const spot = placing && pointerAt ? plotAt(pointerAt, floor) : null
+      if (!placing || !spot) {
+        hover = null
+        if (ghost.visible) {
+          ghost.visible = false
+          invalidate()
+        }
+        return
+      }
+      const size = placing.kind === 'room' ? roomSize(ROOM_BY_ID[placing.type], placing.rot) : pieceSize(sizeOf(placing.name), placing.rot)
+      const x = Math.round(spot.x - size.w / 2)
+      const y = Math.round(spot.y - size.h / 2)
+      hover = { x, y }
+      // A little above the floor: at the same height, the floor hides the colour of the preview.
+      const base = floor * STOREY + 0.26
+      if (placing.kind === 'room') ghost.position.set(x, base, y)
+      else {
+        ghost.position.set(x + size.w / 2, base, y + size.h / 2)
+        const shape = ghost.userData.shape as THREE.Object3D | undefined
+        if (shape && ghost.userData.wall) {
+          // A wall piece turns its back to the nearest wall of the room.
+          const rect = { x, y, w: size.w, h: size.h }
+          shape.rotation.y = wallSide(roomForRect(plan, floor, rect) ?? undefined, rect, placing.rot).angle
+        }
+      }
+      const key = `${floor}|${x}|${y}|${placing.rot}|${placing.kind === 'room' ? placing.type : placing.name}`
+      if (!checked || checked.plan !== plan || checked.key !== key) checked = { plan, key, ok: canPlace(plan, placing, floor, x, y, sizeOf) }
+      for (const m of (ghost.userData.tint as THREE.MeshBasicMaterial[] | undefined) ?? []) m.color.setHex(checked.ok ? 0x5ad06a : 0xe05a4a)
+      ghost.visible = true
+      invalidate()
+    }
+    ctx.current.plotAt = plotAt
+    ctx.current.moveGhost = moveGhost
+
+    // A click (not a drag) selects an item, or puts down the item in the hand.
+    // A drag that starts on a selected item moves the selection. Other drags turn the camera.
+    let down: { x: number; y: number } | null = null
+    let drag: { ids: string[]; storey: number; start: { x: number; y: number }; dx: number; dy: number; moved: boolean } | null = null
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || e.target !== renderer.domElement) return
+      down = { x: e.clientX, y: e.clientY }
+      const { placing, selection, plan } = live.current
+      if (placing) return
+      const id = itemAt(e)
+      if (!id || !selection.has(id)) return
+      const storey = plan.rooms.find((r) => r.id === id)?.floor ?? plan.pieces.find((q) => q.id === id)?.floor ?? 0
+      const start = plotAt(e, storey)
+      if (!start) return
+      drag = { ids: [...selection], storey, start, dx: 0, dy: 0, moved: false }
+      // This listener runs before the listener of the camera controls: the camera stays still during the move.
+      controls.enabled = false
+      el.style.cursor = 'grabbing'
+    }
+    const onMove = (e: PointerEvent) => {
+      if (drag) {
+        const at = plotAt(e, drag.storey)
+        if (!at) return
+        const dx = Math.round(at.x - drag.start.x)
+        const dy = Math.round(at.y - drag.start.y)
+        if (dx === drag.dx && dy === drag.dy) return
+        drag.dx = dx
+        drag.dy = dy
+        drag.moved = true
+        live.current.onDragMove(drag.ids, dx, dy)
+        return
+      }
+      if (!live.current.placing) return
+      pointerAt = e.target === renderer.domElement ? { clientX: e.clientX, clientY: e.clientY } : null
+      moveGhost()
+    }
+    const onUp = (e: PointerEvent) => {
+      const was = down
+      down = null
+      if (drag) {
+        const d = drag
+        drag = null
+        controls.enabled = true
+        el.style.cursor = ''
+        live.current.onDragEnd(d.moved)
+        if (d.moved) return
+      }
+      if (e.button !== 0 || !was || e.target !== renderer.domElement || Math.hypot(e.clientX - was.x, e.clientY - was.y) > 4) return
+      if (live.current.placing) {
+        pointerAt = { clientX: e.clientX, clientY: e.clientY }
+        moveGhost()
+        if (hover) live.current.onPlace(hover.x, hover.y)
+        return
+      }
+      live.current.onSelect(itemAt(e) ?? null)
+    }
+    const onLeave = () => {
+      pointerAt = null
+      moveGhost()
+    }
+    el.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    renderer.domElement.addEventListener('pointerleave', onLeave)
 
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
       controls.removeEventListener('change', invalidate)
       controls.dispose()
-      renderer.domElement.removeEventListener('pointerdown', onDown)
-      renderer.domElement.removeEventListener('pointerup', onUp)
+      el.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      renderer.domElement.removeEventListener('pointerleave', onLeave)
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           o.geometry.dispose()
@@ -464,6 +596,8 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     if (ground) (ground.material as THREE.MeshStandardMaterial).color = new THREE.Color(css.getPropertyValue('--ground-3d').trim() || '#4f7a3a')
     c.invalidate()
   }, [theme])
+
+  const isPlacing = placing !== null
 
   // Rebuild the house when the plan changes.
   useEffect(() => {
@@ -496,7 +630,8 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     const modelMat = mat(0xffffff, { vertexColors: true, side: THREE.DoubleSide, roughness: 0.95 })
     const modelClearMat = mat(0xffffff, { vertexColors: true, side: THREE.DoubleSide, roughness: 0.95, transparent: true, depthWrite: false })
     const wanted = new Set<number>()
-    const maxFloor = allFloors ? 2 : floor
+    // With an item in the hand, the floors above and the roofs are hidden: you must see into the rooms.
+    const maxFloor = allFloors && !isPlacing ? 2 : floor
 
     for (const r of plan.rooms) {
       if (r.floor > maxFloor) continue
@@ -575,7 +710,7 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       house.add(g)
     }
     // Roofs: on each room that has no room on the floor above it.
-    if (roofs) {
+    if (roofs && !isPlacing) {
       for (const r of plan.rooms) {
         if (r.floor > maxFloor) continue
         const rect = roomRect(r)
@@ -606,7 +741,67 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       live = false
       mats.forEach((m) => m.dispose())
     }
-  }, [plan, floor, allFloors, sizeOf, byCategory, roofs, models, modelsReady, looks])
+  }, [plan, floor, allFloors, sizeOf, byCategory, roofs, models, modelsReady, looks, isPlacing])
+
+  // The preview of the item in the hand (a room or a piece from the catalog).
+  useEffect(() => {
+    const c = ctx.current
+    if (!c) return
+    const { ghost } = c
+    const mats: THREE.Material[] = []
+    const own: THREE.BufferGeometry[] = []
+    ghost.clear()
+    ghost.userData = {}
+    if (placing) {
+      const tint = [0.45, 0.16].map((opacity) => new THREE.MeshBasicMaterial({ color: 0x5ad06a, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }))
+      mats.push(...tint)
+      ghost.userData.tint = tint
+      if (placing.kind === 'room') {
+        // The floor of the room and a faint block as high as its walls.
+        const outline = new THREE.Shape(roomOutline({ type: placing.type, rot: placing.rot, x: 0, y: 0 }).map(([x, y]) => new THREE.Vector2(x, y)))
+        const flat = new THREE.ShapeGeometry(outline).rotateX(Math.PI / 2)
+        const block = new THREE.ExtrudeGeometry(outline, { depth: WALL_H, bevelEnabled: false }).rotateX(Math.PI / 2)
+        own.push(flat, block)
+        const walls = new THREE.Mesh(block, tint[1])
+        walls.position.y = WALL_H
+        ghost.add(new THREE.Mesh(flat, tint[0]), walls)
+      } else {
+        const fp = sizeOf(placing.name)
+        const info = byCategory(placing.name)
+        const look = applyMeasured(furnitureLook(placing.name, info.category, info.subcategory, fp.overlay, fp.wall), looks?.[placing.name])
+        const wallPiece = fp.wall && !fp.overlay
+        const clear: MatFn = (color, extra) => {
+          const m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra, transparent: true, opacity: 0.6 })
+          mats.push(m)
+          return m
+        }
+        const drawn = wallPiece ? buildFurniture(look, Math.max(fp.w, fp.h), 1, clear) : buildFurniture(look, fp.w, fp.h, clear)
+        if (look.box) fitToBox(drawn, look.box, !wallPiece)
+        const shape = new THREE.Group()
+        shape.add(drawn)
+        shape.rotation.y = (-placing.rot * Math.PI) / 180
+        const size = pieceSize(fp, placing.rot)
+        const tile = new THREE.Mesh(new THREE.PlaneGeometry(size.w, size.h), tint[0])
+        own.push(tile.geometry)
+        tile.rotation.x = -Math.PI / 2
+        tile.position.y = 0.02
+        ghost.add(shape, tile)
+        ghost.userData.shape = shape
+        ghost.userData.wall = wallPiece
+      }
+    }
+    wrap.current!.style.cursor = placing ? 'crosshair' : ''
+    c.moveGhost()
+    return () => {
+      mats.forEach((m) => m.dispose())
+      own.forEach((g) => g.dispose())
+    }
+  }, [placing, sizeOf, byCategory, looks])
+
+  // The plan or the floor changed: check the preview position again.
+  useEffect(() => {
+    ctx.current?.moveGhost()
+  }, [plan, floor])
 
   // Outline the selected rooms and pieces. This does not build the house again.
   useEffect(() => {
@@ -633,5 +828,24 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     c.invalidate()
   }, [selection, built])
 
-  return <div ref={wrap} className="view3d" aria-label="3D view of the house" />
+  return (
+    <div
+      ref={wrap}
+      className="view3d"
+      aria-label="3D view of the house"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(DRAG_TYPE)) {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy'
+        }
+      }}
+      onDrop={(e) => {
+        const data = e.dataTransfer.getData(DRAG_TYPE)
+        const at = data ? ctx.current?.plotAt(e, floor) : null
+        if (!at) return
+        e.preventDefault()
+        onDrop(data, at.x, at.y)
+      }}
+    />
+  )
 }
