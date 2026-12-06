@@ -7,10 +7,10 @@ import { pathInfo, type PathInfo } from './paths'
 
 export type Kind =
   // floor pieces
-  | 'bed' | 'table' | 'roundtable' | 'desk' | 'workbench' | 'chair' | 'throne' | 'bench' | 'stool'
+  | 'bed' | 'fourposter' | 'dresser' | 'table' | 'roundtable' | 'desk' | 'workbench' | 'chair' | 'throne' | 'bench' | 'stool'
   | 'bookcase' | 'cabinet' | 'tallcabinet' | 'chest' | 'barrel' | 'screen' | 'clock' | 'organ'
   | 'fireplace' | 'range' | 'campfire' | 'altar' | 'brazier' | 'lamp' | 'candles' | 'lectern' | 'cauldron' | 'sink'
-  | 'portal' | 'ring' | 'stand' | 'statue' | 'pedestal' | 'trophy' | 'case' | 'tank' | 'sphere' | 'pethouse'
+  | 'portal' | 'ring' | 'stand' | 'statue' | 'pedestal' | 'trophy' | 'case' | 'tank' | 'pool' | 'pethouse' | 'lamppost'
   | 'tree' | 'deadtree' | 'conifer' | 'plant' | 'bush' | 'mushroom' | 'hedge' | 'fence' | 'kerb' | 'gardenwall'
   | 'fountain' | 'well' | 'castle' | 'rock' | 'obelisk' | 'headstone' | 'balloons' | 'presents' | 'pumpkin' | 'cannon'
   | 'houseportal' | 'nexus' | 'crystalstand' | 'marker' | 'warsaltar' | 'burner' | 'jewellery' | 'spirittree' | 'darkobelisk'
@@ -34,6 +34,8 @@ export interface Look {
   tall: boolean
   /** For kind 'cobble': the path variant and its stone layout. */
   path?: PathInfo
+  /** The box that the game model fills, in tiles: [x0, x1, y0, y1, z0, z1]. The drawn shape is fitted to it. */
+  box?: number[]
 }
 
 /** Make a colour darker (f < 1) or lighter (f > 1). */
@@ -118,7 +120,8 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/fairy ring/.test(n)) return 'ring'
   if (/nexus/.test(n)) return 'nexus'
   if (/crystal ball|crystal of power/.test(n)) return 'crystalstand'
-  if (/ritual marker|plaque \(floor\)/.test(n)) return 'marker'
+  if (/ritual marker/.test(n)) return 'marker'
+  if (/plaque \(floor\)/.test(n)) return 'mat'
   if (/mural/.test(n)) return 'mural'
   if (/jewellery box/.test(n)) return 'jewellery'
   if (/house portal/.test(n)) return 'houseportal'
@@ -151,7 +154,7 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/cauldron/.test(n)) return 'cauldron'
   if (/\bsink\b/.test(n)) return 'sink'
   if (/fish tank|aquarium/.test(n)) return 'tank'
-  if (/bathysphere/.test(n)) return 'sphere'
+  if (/bathysphere/.test(n)) return 'pool'
   if (/pet house|kennel/.test(n)) return 'pethouse'
   if (/screen/.test(n)) return 'screen'
   if (/sarcophagus/.test(n)) return 'chest'
@@ -171,10 +174,12 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/barrel/.test(n)) return 'barrel'
   if (/wardrobe|armour case|cape store|larder|toy box|costume/.test(n)) return 'tallcabinet'
   if (/chest|\bbox\b|crate|\bsafe\b|trunk/.test(n)) return 'chest'
-  if (/drawers|dresser|cabinet|prawnbroker/.test(n)) return 'cabinet'
+  if (/dresser/.test(n)) return 'dresser'
+  if (/drawers|cabinet|prawnbroker/.test(n)) return 'cabinet'
   if (/\brange\b|oven|stove/.test(n)) return 'range'
   if (/burner|incense/.test(n)) return 'burner'
   if (/torch|brazier/.test(n)) return 'brazier'
+  if (/lamp post/.test(n)) return 'lamppost'
   if (/lamp|lantern|\blights?\b/.test(n)) return 'lamp'
   if (/altar/.test(n)) return 'altar'
   if (/\bbush\b|big fern/.test(n)) return 'bush'
@@ -235,7 +240,8 @@ const KIND_MAIN: Partial<Record<Kind, number>> = {
   hedge: 0x3f7a3a,
   bush: LEAF,
   plant: 0xb5673f,
-  sphere: 0xb08d3c,
+  pool: STONE,
+  lamppost: 0x7c5b42,
   lamp: 0x3c3c42,
   brazier: 0x5f5f66,
   candles: 0xe8e2d0,
@@ -263,6 +269,8 @@ const KIND_MAIN: Partial<Record<Kind, number>> = {
 
 const KIND_ACCENT: Partial<Record<Kind, number>> = {
   bed: 0x9a3a3a,
+  dresser: 0xbfd8e8,
+  pool: 0x4aa3d8,
   throne: 0x9a2a2a,
   altar: 0xe6e6e0,
   portal: 0x5ca0f0,
@@ -335,7 +343,7 @@ export function furnitureLook(name: string, category: string, subcategory: strin
   const gilded = /gilded/.test(n)
   if (gilded && material === GOLD) main = kind === 'altar' ? 0xe6e2da : WOOD
   let accent = colour ?? KIND_ACCENT[kind] ?? shade(main, 1.25)
-  if (kind === 'tree' || kind === 'conifer') accent = firstMatch(TREE_LEAVES, n) ?? LEAF
+  if (kind === 'tree' || kind === 'conifer' || kind === 'spirittree') accent = firstMatch(TREE_LEAVES, n) ?? LEAF
   // An eagle lectern has a gold eagle and a demon lectern has red horns. The cauldron liquid follows its tier.
   if (kind === 'lectern') accent = /eagle/.test(n) ? GOLD : /demon/.test(n) ? 0xa02a2a : accent
   if (kind === 'cauldron' && colour === null) accent = /arcane/.test(n) ? 0xff5ad0 : /bubbling/.test(n) ? 0x5ad0ff : 0x6ad06a
@@ -345,6 +353,89 @@ export function furnitureLook(name: string, category: string, subcategory: strin
   }
   if (kind === 'rug' || kind === 'roundrug') main = colour ?? KIND_ACCENT.rug!
   // The portal nexus has copper rings around a dark stone frame.
-  const trim = gilded ? GOLD : kind === 'nexus' ? 0xc27a4a : shade(main, 0.62)
+  // The lamp post has iron parts on a wood post.
+  const trim = gilded ? GOLD : kind === 'nexus' ? 0xc27a4a : kind === 'lamppost' ? 0x5a5a5a : shade(main, 0.62)
   return { kind, main, trim, accent, tall: /\b(tall|large|big|huge)\b/.test(n) }
+}
+
+// ---------------------------------------------------------------- measured looks
+
+/**
+ * One row of public/data/looks.json: the box that the game model fills and its main colours.
+ * [x0, x1, y0, y1, z0, z1, colour, percent, colour, percent, ...]. The box is in 1/100 tile in
+ * the frame of the drawn shape (x width, y up, z depth, the back at -z).
+ */
+export type MeasuredRow = number[]
+
+/** These kinds use the accent colour for light, fire, magic or water: the planner keeps its own colour. */
+const OWN_ACCENT = new Set<Kind>([
+  'portal', 'houseportal', 'nexus', 'crystalstand', 'darkobelisk', 'serenstone', 'lamp', 'walllight', 'brazier', 'candles',
+  'cauldron', 'campfire', 'fireplace', 'ring', 'floatbooks', 'marker', 'mural', 'warsaltar', 'tank', 'fountain', 'well', 'sink', 'cobble', 'pool', 'lamppost', 'dresser', 'scrolls',
+])
+
+/** A colour as hue and saturation (light does not change them) plus a weak brightness value. */
+function feature(c: number): number[] {
+  const r = (c >> 16) & 255
+  const g = (c >> 8) & 255
+  const b = c & 255
+  const top = Math.max(r, g, b, 1)
+  return [r / top, g / top, b / top, (0.6 * top) / 255]
+}
+function colourDistance(a: number, b: number): number {
+  const fa = feature(a)
+  const fb = feature(b)
+  return Math.hypot(fa[0] - fb[0], fa[1] - fb[1], fa[2] - fb[2], fa[3] - fb[3])
+}
+/** 0 for grey, 1 for a pure colour. */
+function chroma(c: number): number {
+  const f = feature(c)
+  return 1 - Math.min(f[0], f[1], f[2])
+}
+const isLight = (c: number) => Math.min((c >> 16) & 255, (c >> 8) & 255, c & 255) > 190
+
+/**
+ * Give a look the size and the colours of the game model. The name still selects the shape and
+ * says which colour goes where: each colour of the look moves to the nearest colour of the model.
+ */
+export function applyMeasured(look: Look, row: MeasuredRow | undefined): Look {
+  if (!row || row.length < 6 || look.kind === 'cobble') return look
+  const out: Look = { ...look, box: row.slice(0, 6).map((v) => v / 100) }
+  // A bed that is higher than a tile has four posts and a cloth roof in the game.
+  if (out.kind === 'bed' && out.box![3] >= 1.1) out.kind = 'fourposter'
+  const palette: { c: number; share: number }[] = []
+  for (let i = 6; i + 1 < row.length; i += 2) palette.push({ c: row[i], share: row[i + 1] })
+  // Pure white means that the game puts a picture on that surface: its real colour is not known.
+  // It is used only for a piece that the planner also draws in a light colour (marble).
+  const usable = (want: number) => palette.filter((p) => p.c !== 0xffffff || isLight(want))
+  const nearest = (want: number, from: { c: number; share: number }[]) =>
+    from.reduce<{ c: number; share: number } | null>((best, p) => (!best || colourDistance(p.c, want) < colourDistance(best.c, want) ? p : best), null)
+
+  const used = new Set<number>()
+  const mains = usable(look.main)
+  const near = nearest(look.main, mains.filter((p) => p.share >= 8))
+  const main = near && colourDistance(near.c, look.main) <= 0.35 ? near : (mains.find((p) => p.share >= 12) ?? null)
+  if (main) {
+    out.main = main.c
+    used.add(main.c)
+  }
+  // Trim: gold stays gold. Other trims are the darker part of the body.
+  const plainTrim = look.trim === shade(look.main, 0.62)
+  const wantTrim = plainTrim ? shade(out.main, 0.62) : look.trim
+  const trim = nearest(wantTrim, usable(wantTrim).filter((p) => p.share >= 3 && !used.has(p.c)))
+  if (trim && colourDistance(trim.c, wantTrim) <= 0.3) {
+    out.trim = trim.c
+    used.add(trim.c)
+  } else if (plainTrim) out.trim = wantTrim
+
+  if (!OWN_ACCENT.has(look.kind)) {
+    const rest = usable(look.accent).filter((p) => p.share >= 3 && !used.has(p.c))
+    const same = nearest(look.accent, rest)
+    if (same && colourDistance(same.c, look.accent) <= 0.3) out.accent = same.c
+    else {
+      // The model has no colour like the guess: use its strongest other colour, if it has one.
+      const strong = rest.filter((p) => chroma(p.c) >= 0.2).sort((a, b) => chroma(b.c) * Math.sqrt(b.share) - chroma(a.c) * Math.sqrt(a.share))[0]
+      if (strong) out.accent = strong.c
+    }
+  }
+  return out
 }

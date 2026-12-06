@@ -14,6 +14,7 @@ import { FURNITURE_LIMITS, PLOT_SIZE, ROOM_BY_ID, ROOM_LIMITS, limitForLevel } f
 import { wikiUrl } from './data/wiki'
 import { fitCamera, zoomCamera, type Camera, type Placing } from './lib/camera'
 import { useGameData } from './lib/data'
+import { fetchModelIndex, loadModelSwitch, saveModelSwitch, type ModelIndex } from './lib/gameModels'
 import { planIssues } from './lib/issues'
 import { addPieces, deleteSelection, duplicateSelection, moveSelection, placePiece, placeRoom, rotateSelection, scopePlan, setCount, turn } from './lib/ops'
 import { makeSizeOf, pieceRect, type SizeOf } from './lib/pieces'
@@ -41,6 +42,16 @@ export default function App() {
   const [mode, setMode] = useState<'2d' | '3d'>('2d')
   const [allFloors3d, setAllFloors3d] = useState(true)
   const [roofs3d, setRoofs3d] = useState(false)
+  // Game models: only on a PC that has the local-models folder (see lib/gameModels.ts).
+  const [modelIndex, setModelIndex] = useState<ModelIndex | null>(null)
+  const [gameModels, setGameModels] = useState(loadModelSwitch)
+  useEffect(() => {
+    void fetchModelIndex().then(setModelIndex)
+  }, [])
+  const changeGameModels = useCallback((on: boolean) => {
+    setGameModels(on)
+    saveModelSwitch(on)
+  }, [])
   const [settings, setSettings] = useState<Settings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(() => settings.costOpen)
@@ -592,6 +603,8 @@ export default function App() {
         onAllFloors={setAllFloors3d}
         roofs={roofs3d}
         onRoofs={setRoofs3d}
+        gameModels={modelIndex ? gameModels : null}
+        onGameModels={changeGameModels}
         zoomPct={zoomPct}
         onZoom={zoomBy}
         onFit={fitView}
@@ -644,7 +657,7 @@ export default function App() {
             />
           ) : (
             <Suspense fallback={<div className="view3d loading">Loading the 3D view…</div>}>
-              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} roofs={roofs3d} byCategory={byCategory} onSelect={select3d} />
+              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} roofs={roofs3d} models={gameModels ? modelIndex : null} byCategory={byCategory} onSelect={select3d} />
             </Suspense>
           )}
           {placing && (

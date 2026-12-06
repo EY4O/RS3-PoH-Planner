@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { estimateFootprint } from '../data/sizes'
 import type { FurnitureFile } from '../data/wiki'
 import furnJson from '../../public/data/furniture.json'
-import { furnitureLook, shade, type Kind } from './furnitureLook'
+import looksJson from '../../public/data/looks.json'
+import { applyMeasured, furnitureLook, shade, type Kind, type MeasuredRow } from './furnitureLook'
 
 const look = (name: string, category: string, subcategory: string, overlay = false, wall = false) => furnitureLook(name, category, subcategory, overlay, wall)
 
@@ -66,5 +67,63 @@ describe('furnitureLook', () => {
       return furnitureLook(name, category, subcategory, fp.overlay, fp.wall).kind === 'box'
     })
     expect(plain.map((r) => r[0])).toEqual([])
+  })
+
+  it('gives the game shape to dressers, the lamp post and the bathysphere', () => {
+    expect(look('Oak dresser', 'Furnishings', 'Storage').kind).toBe('dresser')
+    expect(look('Oak drawers', 'Furnishings', 'Storage').kind).toBe('cabinet')
+    expect(look('Lamp post', 'Lighting', 'Miscellaneous').kind).toBe('lamppost')
+    expect(look('Bathysphere', 'Functional', 'Aquarium Diving Gear').kind).toBe('pool')
+    expect(look('Anniversary architect plaque (floor)', 'Decor', 'Miscellaneous').kind).toBe('mat')
+  })
+})
+
+describe('applyMeasured', () => {
+  const bed = look('Oak bed', 'Furnishings', 'Beds')
+  // Box: 1.2 wide, 0.6 high, 2 deep. Colours: light wood 40%, dark wood 30%, blue cloth 20%, white 10%.
+  const row: MeasuredRow = [-60, 60, 0, 60, -100, 100, 0xb07a4e, 40, 0x6e4c30, 30, 0x3a5a9a, 20, 0xffffff, 10]
+
+  it('does nothing when there is no measurement', () => {
+    expect(applyMeasured(bed, undefined)).toBe(bed)
+  })
+
+  it('adds the box of the model in tiles', () => {
+    expect(applyMeasured(bed, row).box).toEqual([-0.6, 0.6, 0, 0.6, -1, 1])
+  })
+
+  it('moves each colour to the nearest colour of the model', () => {
+    const out = applyMeasured(bed, row)
+    expect(out.main).toBe(0xb07a4e)
+    expect(out.trim).toBe(0x6e4c30)
+    // The guess for the cloth is red. The model has no red, so its strongest other colour is used.
+    expect(out.accent).toBe(0x3a5a9a)
+  })
+
+  it('keeps a gold trim and does not use white for a dark piece', () => {
+    const gilded = look('Mahogany gilded bed', 'Furnishings', 'Beds')
+    const out = applyMeasured(gilded, [-60, 60, 0, 60, -100, 100, 0xffffff, 60, 0x5a2e1f, 40])
+    expect(out.main).toBe(0x5a2e1f)
+    expect(out.trim).toBe(0xd9b23c)
+  })
+
+  it('keeps the planner colour for light, fire and water', () => {
+    const portal = look('Teak portal', 'Teleports', 'Teleport Portals')
+    expect(applyMeasured(portal, [-50, 50, 0, 200, -10, 10, 0x6a4a30, 70, 0x32005a, 30]).accent).toBe(portal.accent)
+  })
+
+  it('makes a high bed a four-poster bed', () => {
+    expect(applyMeasured(bed, [-100, 100, 0, 188, -100, 100]).kind).toBe('fourposter')
+    expect(applyMeasured(bed, row).kind).toBe('bed')
+  })
+
+  it('reads each row of the stored file', () => {
+    const rows = (looksJson as unknown as { looks: Record<string, MeasuredRow> }).looks
+    expect(Object.keys(rows).length).toBeGreaterThan(600)
+    for (const [name, r] of Object.entries(rows)) {
+      const out = applyMeasured({ ...bed }, r)
+      expect(out.box, name).toHaveLength(6)
+      expect(out.box![1], name).toBeGreaterThanOrEqual(out.box![0])
+      expect(r.length % 2, name).toBe(0)
+    }
   })
 })

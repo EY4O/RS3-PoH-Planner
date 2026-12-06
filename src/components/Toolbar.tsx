@@ -29,6 +29,9 @@ interface Props {
   /** 3D view: show roofs. */
   roofs: boolean
   onRoofs: (v: boolean) => void
+  /** 3D view: show the game models from this PC. Null: there are none, so there is no switch. */
+  gameModels: boolean | null
+  onGameModels: (v: boolean) => void
   zoomPct: number
   onZoom: (factor: number) => void
   onFit: () => void
@@ -81,6 +84,11 @@ export default memo(function Toolbar(p: Props) {
           <label className="check small" title="Show roofs on the rooms (they hide the inside)">
             <input type="checkbox" checked={p.roofs} onChange={(e) => p.onRoofs(e.target.checked)} /> Roofs
           </label>
+          {p.gameModels !== null && (
+            <label className="check small" title="Show the game models from the local-models folder on this PC (not part of the web site)">
+              <input type="checkbox" checked={p.gameModels} onChange={(e) => p.onGameModels(e.target.checked)} /> Game models
+            </label>
+          )}
         </>
       )}
       <div className="spacer" />

@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { BUILD_AREA, PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
-import { furnitureLook, shade } from '../lib/furnitureLook'
+import { applyMeasured, furnitureLook, shade, type MeasuredRow } from '../lib/furnitureLook'
+import type { ModelIndex } from '../lib/gameModels'
 import { pieceRect, roomHasTile, type SizeOf } from '../lib/pieces'
 import { overlaps, roomRect, type Plan, type PlacedRoom } from '../lib/plan'
 import { shapePoints } from '../lib/shapes'
 import { roomDoors, rotatePoint } from '../lib/walls'
 import { buildFurniture, SHARED_GEOMETRY } from './furniture3d'
+import { loadModels, modelGeometry } from './modelGeometry'
 
 interface Props {
   /** Theme id: the sky and ground colours follow it. */
@@ -19,6 +21,8 @@ interface Props {
   selection: Set<string>
   /** Show roofs on the rooms that have no room above them. */
   roofs: boolean
+  /** Game models from this PC, by furniture name. Null: use the drawn shapes. */
+  models: ModelIndex | null
   byCategory: (name: string) => { category: string; subcategory: string }
   onSelect: (id: string | null) => void
 }
@@ -62,6 +66,51 @@ function wallSide(room: PlacedRoom | undefined, rect: { x: number; y: number; w:
     if (room && !roomHasTile(room, s.tx, s.ty)) return s
   }
   return sides[first]
+}
+
+/** Measured sizes and colours of the furniture (public/data/looks.json). Loaded one time, when the 3D view opens. */
+let looksRequest: Promise<Record<string, MeasuredRow>> | null = null
+function loadLooks(): Promise<Record<string, MeasuredRow>> {
+  looksRequest ??= fetch(`${import.meta.env.BASE_URL}data/looks.json`)
+    .then((r) => (r.ok ? (r.json() as Promise<{ looks?: Record<string, MeasuredRow> }>) : null))
+    .then((d) => d?.looks ?? {})
+    .catch(() => ({}))
+  return looksRequest
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+
+/**
+ * Scale and move a drawn shape so that it fills the box of the game model ([x0, x1, y0, y1, z0, z1] in tiles).
+ * A floor piece keeps its bottom on the floor. An axis where the model is flat (a rug) is not changed.
+ */
+function fitToBox(g: THREE.Group, box: number[], onFloor: boolean) {
+  g.updateMatrixWorld(true)
+  const drawn = new THREE.Box3()
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) drawn.expandByObject(o)
+  })
+  if (drawn.isEmpty()) return
+  const lo = drawn.min.toArray()
+  const hi = drawn.max.toArray()
+  const scale = [1, 1, 1]
+  const move = [0, 0, 0]
+  for (let a = 0; a < 3; a++) {
+    const from = a === 1 && onFloor ? Math.max(0, box[2]) : box[a * 2]
+    const want = box[a * 2 + 1] - from
+    const have = hi[a] - lo[a]
+    if (want < 0.04 || have < 0.02) continue
+    scale[a] = clamp(want / have, 0.3, 4)
+    // The centre of the shape goes to the centre of the box. The bottom of a floor piece stays on the floor.
+    move[a] = a === 1 && onFloor ? from - lo[a] * scale[a] : (from + box[a * 2 + 1]) / 2 - ((lo[a] + hi[a]) / 2) * scale[a]
+  }
+  g.scale.set(scale[0], scale[1], scale[2])
+  g.position.set(move[0], move[1], move[2])
+  // A glow is a round picture: it must stay round when the shape is made wider or higher.
+  const mean = Math.cbrt(scale[0] * scale[1] * scale[2])
+  g.traverse((o) => {
+    if (o instanceof THREE.Sprite) o.scale.set((o.scale.x * mean) / scale[0], (o.scale.y * mean) / scale[1], 1)
+  })
 }
 
 const css = (c: number) => '#' + c.toString(16).padStart(6, '0')
@@ -239,7 +288,7 @@ function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THRE
   }
 }
 
-export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, roofs, byCategory, onSelect }: Props) {
+export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, roofs, models, byCategory, onSelect }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer
@@ -255,6 +304,16 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
   } | null>(null)
   /** Counts the builds of the house, so the selection outlines are made again after each build. */
   const [built, setBuilt] = useState(0)
+  /** Counts the loads of game models, so the house is built again when new models are ready. */
+  const [modelsReady, setModelsReady] = useState(0)
+  const [looks, setLooks] = useState<Record<string, MeasuredRow> | null>(null)
+  useEffect(() => {
+    let live = true
+    void loadLooks().then((l) => live && setLooks(l))
+    return () => {
+      live = false
+    }
+  }, [])
   const onSelectRef = useRef(onSelect)
   useEffect(() => {
     onSelectRef.current = onSelect
@@ -433,6 +492,10 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     const trimMat = mat(0x6e5a44)
     const roofMat = mat(0x8a4b3a, { side: THREE.DoubleSide, flatShading: true })
     const glass = mat(0x9fd0ff, { transparent: true, opacity: 0.35 })
+    // Game models have their colours in the vertices.
+    const modelMat = mat(0xffffff, { vertexColors: true, side: THREE.DoubleSide, roughness: 0.95 })
+    const modelClearMat = mat(0xffffff, { vertexColors: true, side: THREE.DoubleSide, roughness: 0.95, transparent: true, depthWrite: false })
+    const wanted = new Set<number>()
     const maxFloor = allFloors ? 2 : floor
 
     for (const r of plan.rooms) {
@@ -474,19 +537,35 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       const fp = sizeOf(p.name)
       const rect = pieceRect(p, sizeOf)
       const info = byCategory(p.name)
-      const look = furnitureLook(p.name, info.category, info.subcategory, fp.overlay, fp.wall)
+      const look = applyMeasured(furnitureLook(p.name, info.category, info.subcategory, fp.overlay, fp.wall), looks?.[p.name])
+      const modelId = models?.[p.name]
+      const model = modelId === undefined ? undefined : modelGeometry(modelId)
+      // Not loaded yet: the drawn shape shows until the model is ready.
+      if (modelId !== undefined && model === undefined) wanted.add(modelId)
+      const wallPiece = fp.wall && !fp.overlay
+      const side = wallPiece ? wallSide(plan.rooms.find((r) => r.id === p.roomId), rect, p.rot) : null
       let g: THREE.Group
-      if (fp.wall && !fp.overlay) {
-        const side = wallSide(plan.rooms.find((r) => r.id === p.roomId), rect, p.rot)
-        g = buildFurniture(look, side.along, side.across, pieceMat)
-        g.rotation.y = side.angle
+      if (model) {
+        g = new THREE.Group()
+        const mesh = new THREE.Mesh(model.geometry, model.alpha ? modelClearMat : modelMat)
+        if (side) {
+          // A game wall piece hangs on the west side of its tile. Turn that side to the back of
+          // the group (the wall), and move the piece out of the wall, which is thick here.
+          mesh.rotation.y = -Math.PI / 2
+          mesh.position.z = WALL_T / 2 + 0.01
+        }
+        g.add(mesh)
       } else {
-        g = buildFurniture(look, fp.w, fp.h, pieceMat)
-        g.rotation.y = (-p.rot * Math.PI) / 180
+        const drawn = side ? buildFurniture(look, side.along, side.across, pieceMat) : buildFurniture(look, fp.w, fp.h, pieceMat)
+        if (look.box) fitToBox(drawn, look.box, !side)
+        g = new THREE.Group()
+        g.add(drawn)
       }
+      g.rotation.y = side ? side.angle : (-p.rot * Math.PI) / 180
       // Indoor pieces stand on the floor slab of their room. Garden pieces stand on the ground.
       const outdoors = !p.roomId && p.floor === 0
-      g.position.set(rect.x + rect.w / 2, outdoors ? 0.012 : p.floor * STOREY + 0.2, rect.y + rect.h / 2)
+      // A flat game model (a rug) is a little above the floor, so the two do not flicker.
+      g.position.set(rect.x + rect.w / 2, (outdoors ? 0.012 : p.floor * STOREY + 0.2) + (model && fp.overlay ? 0.01 : 0), rect.y + rect.h / 2)
       g.traverse((o) => {
         o.userData.id = p.id
         if (!(o instanceof THREE.Mesh)) return
@@ -521,8 +600,13 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     c.renderer.shadowMap.needsUpdate = true
     c.invalidate()
     setBuilt((n) => n + 1)
-    return () => mats.forEach((m) => m.dispose())
-  }, [plan, floor, allFloors, sizeOf, byCategory, roofs])
+    let live = true
+    if (wanted.size) void loadModels([...wanted]).then(() => live && setModelsReady((n) => n + 1))
+    return () => {
+      live = false
+      mats.forEach((m) => m.dispose())
+    }
+  }, [plan, floor, allFloors, sizeOf, byCategory, roofs, models, modelsReady, looks])
 
   // Outline the selected rooms and pieces. This does not build the house again.
   useEffect(() => {

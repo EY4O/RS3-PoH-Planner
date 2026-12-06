@@ -27,5 +27,9 @@ dist-ssr
 cache/
 _old_files/
 
+# Game model data for the 3D view on one PC (never commit it)
+local-models/
+plugin/
+
 # Local handoff notes for agents (keep out of the public repo)
 HANDOFF.md
