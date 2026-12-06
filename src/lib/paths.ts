@@ -101,7 +101,7 @@ export function pathStones(info: PathInfo, w: number, h: number): Stone[] {
     for (let gx = x0 + STEP / 2; gx < x1; gx += STEP) {
       const x = gx + (rand() - 0.5) * 0.16
       const y = gy + (rand() - 0.5) * 0.16
-      const r = 0.16 + rand() * 0.09
+      const r = 0.14 + rand() * 0.09
       const turn = rand() * Math.PI
       const stretch = 0.75 + rand() * 0.5
       const sides = 6 + Math.floor(rand() * 3)
