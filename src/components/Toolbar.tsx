@@ -26,6 +26,9 @@ interface Props {
   onShowBelow: (v: boolean) => void
   allFloors: boolean
   onAllFloors: (v: boolean) => void
+  /** 3D view: show roofs. */
+  roofs: boolean
+  onRoofs: (v: boolean) => void
   zoomPct: number
   onZoom: (factor: number) => void
   onFit: () => void
@@ -71,9 +74,14 @@ export default memo(function Toolbar(p: Props) {
           <input type="checkbox" checked={p.showBelow} onChange={(e) => p.onShowBelow(e.target.checked)} disabled={p.floor === 0} /> Floor below
         </label>
       ) : (
-        <label className="check small" title="Show the floors above this one">
-          <input type="checkbox" checked={p.allFloors} onChange={(e) => p.onAllFloors(e.target.checked)} /> All floors
-        </label>
+        <>
+          <label className="check small" title="Show the floors above this one">
+            <input type="checkbox" checked={p.allFloors} onChange={(e) => p.onAllFloors(e.target.checked)} /> All floors
+          </label>
+          <label className="check small" title="Show roofs on the rooms (they hide the inside)">
+            <input type="checkbox" checked={p.roofs} onChange={(e) => p.onRoofs(e.target.checked)} /> Roofs
+          </label>
+        </>
       )}
       <div className="spacer" />
       {p.mode === '2d' && (

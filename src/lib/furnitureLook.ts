@@ -10,9 +10,12 @@ export type Kind =
   | 'bed' | 'table' | 'roundtable' | 'desk' | 'workbench' | 'chair' | 'throne' | 'bench' | 'stool'
   | 'bookcase' | 'cabinet' | 'tallcabinet' | 'chest' | 'barrel' | 'screen' | 'clock' | 'organ'
   | 'fireplace' | 'range' | 'campfire' | 'altar' | 'brazier' | 'lamp' | 'candles' | 'lectern' | 'cauldron' | 'sink'
-  | 'portal' | 'orb' | 'ring' | 'stand' | 'statue' | 'pedestal' | 'trophy' | 'case' | 'tank' | 'sphere' | 'pethouse'
+  | 'portal' | 'ring' | 'stand' | 'statue' | 'pedestal' | 'trophy' | 'case' | 'tank' | 'sphere' | 'pethouse'
   | 'tree' | 'deadtree' | 'conifer' | 'plant' | 'bush' | 'mushroom' | 'hedge' | 'fence' | 'kerb' | 'gardenwall'
   | 'fountain' | 'well' | 'castle' | 'rock' | 'obelisk' | 'headstone' | 'balloons' | 'presents' | 'pumpkin' | 'cannon'
+  | 'houseportal' | 'nexus' | 'crystalstand' | 'marker' | 'warsaltar' | 'burner' | 'jewellery' | 'spirittree' | 'darkobelisk'
+  | 'capestand' | 'mat' | 'serenstone' | 'bookpile' | 'floatbooks' | 'quill' | 'scrolls' | 'urn' | 'bowl' | 'mirror'
+  | 'bannerpole' | 'mural' | 'vaultdoor' | 'telescope' | 'goldpile'
   | 'box'
   // floor covers
   | 'rug' | 'roundrug' | 'ground' | 'cobble'
@@ -101,7 +104,7 @@ const TREE_LEAVES: [RegExp, number][] = [
 ]
 
 function floorKind(n: string, category: string, sub: string): Kind {
-  if (/spirit tree/.test(n)) return 'tree'
+  if (/spirit tree/.test(n)) return 'spirittree'
   if (/christmas tree|wintumber tree/.test(n)) return 'conifer'
   if (/dead tree/.test(n)) return 'deadtree'
   if (/\btree\b|sapling/.test(n)) return 'tree'
@@ -113,17 +116,36 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/\bwell\b/.test(n)) return 'well'
   if (/fountain/.test(n)) return 'fountain'
   if (/fairy ring/.test(n)) return 'ring'
-  if (/nexus|crystal ball|crystal of power|ritual marker/.test(n)) return 'orb'
-  if (/jewellery box/.test(n)) return 'chest'
+  if (/nexus/.test(n)) return 'nexus'
+  if (/crystal ball|crystal of power/.test(n)) return 'crystalstand'
+  if (/ritual marker|plaque \(floor\)/.test(n)) return 'marker'
+  if (/mural/.test(n)) return 'mural'
+  if (/jewellery box/.test(n)) return 'jewellery'
+  if (/house portal/.test(n)) return 'houseportal'
   if (/portal/.test(n)) return 'portal'
+  if (/altar of war/.test(n)) return 'warsaltar'
+  if (/seren teleport stone/.test(n)) return 'serenstone'
+  if (/cape stand/.test(n)) return 'capestand'
+  if (/combat dummy/.test(n)) return 'mat'
+  if (/pile of arcane books/.test(n)) return 'bookpile'
+  if (/pile of arcane scrolls/.test(n)) return 'scrolls'
+  if (/floating arcane book/.test(n)) return 'floatbooks'
+  if (/floating quill/.test(n)) return 'quill'
+  if (/\burn\b/.test(n)) return 'urn'
+  if (/\bbowl\b/.test(n)) return 'bowl'
+  if (/mirror/.test(n)) return 'mirror'
+  if (/banner/.test(n) && !/making/.test(n)) return 'bannerpole'
+  if (/vault door/.test(n)) return 'vaultdoor'
+  if (/gold pile/.test(n)) return 'goldpile'
   if (/organ\b/.test(n)) return 'organ'
   if (/balloon/.test(n)) return 'balloons'
   if (/presents/.test(n)) return 'presents'
   if (/pumpkin/.test(n)) return 'pumpkin'
   if (/cannon/.test(n)) return 'cannon'
   if (/headstone|tombstone|gravestone/.test(n)) return 'headstone'
-  if (/telescope/.test(n)) return 'cannon'
+  if (/telescope/.test(n)) return 'telescope'
   if (/cobweb/.test(n)) return 'garland'
+  if (/^obelisk/.test(n)) return 'darkobelisk'
   if (/obelisk/.test(n)) return 'obelisk'
   if (/\brock\b/.test(n)) return 'rock'
   if (/cauldron/.test(n)) return 'cauldron'
@@ -137,7 +159,7 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/mushroom|deathcap|bogwart|morchella|marshtable/.test(n)) return 'mushroom'
   if (/display case/.test(n)) return 'case'
   if (/pedestal/.test(n)) return 'pedestal'
-  if (/statue|totem|toadtem|plushie|\bbust\b|unicorn|dummy|figurehead/.test(n)) return 'statue'
+  if (/statue|totem|toadtem|plushie|\bbust\b|unicorn|figurehead/.test(n)) return 'statue'
   if (/armour stand/.test(n) || sub === 'Armour Stands') return 'stand'
   if (/throne/.test(n)) return 'throne'
   if (/stool/.test(n)) return 'stool'
@@ -151,7 +173,8 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/chest|\bbox\b|crate|\bsafe\b|trunk/.test(n)) return 'chest'
   if (/drawers|dresser|cabinet|prawnbroker/.test(n)) return 'cabinet'
   if (/\brange\b|oven|stove/.test(n)) return 'range'
-  if (/torch|brazier|burner|incense/.test(n)) return 'brazier'
+  if (/burner|incense/.test(n)) return 'burner'
+  if (/torch|brazier/.test(n)) return 'brazier'
   if (/lamp|lantern|\blights?\b/.test(n)) return 'lamp'
   if (/altar/.test(n)) return 'altar'
   if (/\bbush\b|big fern/.test(n)) return 'bush'
@@ -217,6 +240,19 @@ const KIND_MAIN: Partial<Record<Kind, number>> = {
   brazier: 0x5f5f66,
   candles: 0xe8e2d0,
   portal: 0x8a6440,
+  houseportal: 0x6b4a2e,
+  nexus: 0x4a4a52,
+  crystalstand: 0xd9b23c,
+  warsaltar: 0xd9b23c,
+  burner: 0xe6e2da,
+  darkobelisk: 0x3f4640,
+  serenstone: 0x8f9a94,
+  vaultdoor: 0x6f6f73,
+  urn: 0x5c4a6a,
+  bowl: 0x3c3c42,
+  goldpile: 0xd9b23c,
+  mural: 0x8d8d92,
+  marker: 0x3a2f2f,
   castle: 0xd9c38a,
   pumpkin: 0xe08a2e,
   cannon: 0x3c3c42,
@@ -229,8 +265,23 @@ const KIND_ACCENT: Partial<Record<Kind, number>> = {
   bed: 0x9a3a3a,
   throne: 0x9a2a2a,
   altar: 0xe6e6e0,
-  portal: 0x8a5cf0,
-  orb: 0x8a5cf0,
+  portal: 0x5ca0f0,
+  houseportal: 0x8a4fd8,
+  nexus: 0x8fe0d8,
+  crystalstand: 0xcfd8e0,
+  warsaltar: 0xd0405a,
+  burner: 0x7a4a32,
+  jewellery: 0x7a3aa0,
+  darkobelisk: 0xff3ad0,
+  serenstone: 0x2fb8b0,
+  marker: 0xd04a3a,
+  mural: 0xd04a3a,
+  bannerpole: 0x9a3a3a,
+  bookpile: 0x3a5a8a,
+  floatbooks: 0x8a5cf0,
+  scrolls: 0xe8dcc0,
+  bowl: 0xe08a2e,
+  mirror: 0xbfd8e8,
   ring: 0xd04a3a,
   mushroom: 0xd04a3a,
   cauldron: 0x5ac85a,
@@ -282,13 +333,18 @@ export function furnitureLook(name: string, category: string, subcategory: strin
   let main = material ?? KIND_MAIN[kind] ?? (kind === 'box' ? (CATEGORY[category] ?? 0xb0a080) : WOOD)
   // A gilded wood piece keeps its wood body: gold goes on the trim.
   const gilded = /gilded/.test(n)
-  if (gilded && material === GOLD) main = WOOD
+  if (gilded && material === GOLD) main = kind === 'altar' ? 0xe6e2da : WOOD
   let accent = colour ?? KIND_ACCENT[kind] ?? shade(main, 1.25)
   if (kind === 'tree' || kind === 'conifer') accent = firstMatch(TREE_LEAVES, n) ?? LEAF
+  // An eagle lectern has a gold eagle and a demon lectern has red horns. The cauldron liquid follows its tier.
+  if (kind === 'lectern') accent = /eagle/.test(n) ? GOLD : /demon/.test(n) ? 0xa02a2a : accent
+  if (kind === 'cauldron' && colour === null) accent = /arcane/.test(n) ? 0xff5ad0 : /bubbling/.test(n) ? 0x5ad0ff : 0x6ad06a
   if (kind === 'ground') {
     main = /grass/.test(n) ? 0x5a8a44 : (material ?? STONE)
     accent = shade(main, 0.85)
   }
   if (kind === 'rug' || kind === 'roundrug') main = colour ?? KIND_ACCENT.rug!
-  return { kind, main, trim: gilded ? GOLD : shade(main, 0.62), accent, tall: /\b(tall|large|big|huge)\b/.test(n) }
+  // The portal nexus has copper rings around a dark stone frame.
+  const trim = gilded ? GOLD : kind === 'nexus' ? 0xc27a4a : shade(main, 0.62)
+  return { kind, main, trim, accent, tall: /\b(tall|large|big|huge)\b/.test(n) }
 }
