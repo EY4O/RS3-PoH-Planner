@@ -16,6 +16,12 @@ export interface Footprint {
   source: 'estimate' | 'exact' | 'custom'
 }
 
+/**
+ * A row of public/data/sizes.json: width, depth and (if the game data is clear) the placement
+ * kind: 0 = normal, 1 = on a wall, 2 = floor cover.
+ */
+export type ExactSize = [number, number, (0 | 1 | 2)?]
+
 type Rule = [RegExp, number, number]
 
 /** Name rules come first; the first match wins. */

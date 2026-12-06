@@ -1,4 +1,7 @@
+import { useRef } from 'react'
+import { BUILD_AREA, PLOT_SIZE } from '../data/rooms'
 import { THEMES, type Settings } from '../lib/settings'
+import { useModal } from './useModal'
 
 interface Props {
   settings: Settings
@@ -10,9 +13,11 @@ interface Props {
 }
 
 export default function SettingsPanel({ settings, onChange, onClose, onResync, onClearCache, dataText }: Props) {
+  const ref = useRef<HTMLDivElement>(null)
+  useModal(ref)
   return (
     <div className="modal-bg" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal settings" role="dialog" aria-label="Settings">
+      <div className="modal settings" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} ref={ref}>
         <div className="row space">
           <h2>Settings</h2>
           <button onClick={onClose} aria-label="Close">
@@ -67,6 +72,19 @@ export default function SettingsPanel({ settings, onChange, onClose, onResync, o
           </button>
         </div>
         <p className="hint">Your plans are not changed by these buttons.</p>
+
+        <h3>About</h3>
+        <p className="hint">
+          Data and prices from the{' '}
+          <a href="https://runescape.wiki/" target="_blank" rel="noreferrer">
+            RuneScape Wiki
+          </a>{' '}
+          (
+          <a href="https://creativecommons.org/licenses/by-nc-sa/3.0/" target="_blank" rel="noreferrer">
+            CC BY-NC-SA 3.0
+          </a>
+          ). Not made by or connected to Jagex. RuneScape is a trademark of Jagex Ltd. Plot {PLOT_SIZE}×{PLOT_SIZE} tiles, working area {BUILD_AREA.w}×{BUILD_AREA.h} (the game does not let you build on the dark border tiles).
+        </p>
       </div>
     </div>
   )

@@ -1,45 +1,39 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Canvas from './components/Canvas'
-import { fitCamera, zoomCamera, type Camera, type Placing } from './lib/camera'
 import Catalog from './components/Catalog'
 import ContextMenu, { type MenuItem } from './components/ContextMenu'
 import CostDrawer, { type Scope } from './components/CostDrawer'
 import HelpOverlay from './components/HelpOverlay'
-import SettingsPanel from './components/SettingsPanel'
-import { clearWikiCache, loadSettings, saveSettings, type Settings } from './lib/settings'
+import { FloorPanel, SelectionPanel } from './components/OverviewPanel'
 import PiecePanel from './components/PiecePanel'
 import RoomPanel from './components/RoomPanel'
+import SettingsPanel from './components/SettingsPanel'
+import Toolbar from './components/Toolbar'
 import TopBar from './components/TopBar'
-import { FLOOR_LEVELS, FLOOR_NAMES, FURNITURE_LIMITS, PLOT_SIZE, ROOM_BY_ID, ROOM_LIMITS, limitForLevel } from './data/rooms'
-import { buildTemplate, TEMPLATES } from './data/templates'
+import { FURNITURE_LIMITS, PLOT_SIZE, ROOM_BY_ID, ROOM_LIMITS, limitForLevel } from './data/rooms'
 import { wikiUrl } from './data/wiki'
+import { fitCamera, zoomCamera, type Camera, type Placing } from './lib/camera'
 import { useGameData } from './lib/data'
-import { addPlan, currentPlan, loadLibrary, putPlan, removePlan, saveLibrary, type Library } from './lib/library'
-import { addPieces, deleteSelection, duplicateSelection, moveSelection, placePiece, placeRoom, rotateSelection, scopePlan, setCount } from './lib/ops'
-import { makeSizeOf, pieceIssues, pieceRect, type SizeOf } from './lib/pieces'
-import { countsIn, formatGp, starterPlan, placementIssues, roomName, roomRect, sanitizePlan, shoppingList, type Issue, type PlacedRoom, type Plan, type Rotation, type WallKind } from './lib/plan'
-import { decodeShare, encodeShare } from './lib/share'
-import { wallIssues } from './lib/walls'
-import { useHistory } from './state/history'
+import { planIssues } from './lib/issues'
+import { addPieces, deleteSelection, duplicateSelection, moveSelection, placePiece, placeRoom, rotateSelection, scopePlan, setCount, turn } from './lib/ops'
+import { makeSizeOf, pieceRect, type SizeOf } from './lib/pieces'
+import { countsIn, roomName, roomRect, setRoomWall, shoppingList, type Issue, type PlacedRoom, type Plan, type WallKind } from './lib/plan'
+import { clearWikiCache, loadSettings, saveSettings, type Settings } from './lib/settings'
+import { useEvent } from './lib/useEvent'
+import { usePlanLibrary } from './state/usePlanLibrary'
 import './App.css'
 
 const View3D = lazy(() => import('./components/View3D'))
 
-const turn = (r: Rotation): Rotation => ((r + 90) % 360) as Rotation
-const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, textarea, select, [contenteditable]')
+/** Is the focus in a field where keys are text? (A checkbox or a button is not such a field.) */
+const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('textarea, select, [contenteditable], input:not([type=checkbox]):not([type=radio]):not([type=button])')
 
 export default function App() {
   const { data, resync } = useGameData()
-  const [lib, setLib] = useState<Library>(loadLibrary)
-  const [planId, setPlanId] = useState(lib.current)
-  const hist = useHistory<Plan>(() => currentPlan(lib))
-  const plan = hist.value
-  const { apply } = hist
 
   const [floor, setFloor] = useState(0)
   const [showBelow, setShowBelow] = useState(true)
   const [selArr, setSelArr] = useState<string[]>([])
-  const selection = useMemo(() => new Set(selArr), [selArr])
   const [placing, setPlacing] = useState<Placing>(null)
   const [catalogTab, setCatalogTab] = useState<'rooms' | 'furniture'>('rooms')
   const [camera, setCamera] = useState<Camera | null>(null)
@@ -57,13 +51,27 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [panels, setPanels] = useState(() => ({ left: window.innerWidth > 900, right: window.innerWidth > 900 }))
   const hoverId = useRef<string | null>(null)
+  const dragBase = useRef<Plan | null>(null)
+  const dragCancelled = useRef(false)
+
+  // ---------- plans ----------
+  const onOpened = useEvent(() => {
+    setSelArr([])
+    setPlacing(null)
+    setFloor(0)
+    setCamera(null)
+    setScope({ kind: 'house' })
+  })
+  const library = usePlanLibrary(setToast, onOpened)
+  const { plan, planId, hist } = library
+  const { apply } = hist
 
   // A layout effect, so the theme is set before the 3D view reads its colours.
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = settings.theme
     saveSettings(settings)
   }, [settings])
-  const changeSettings = (patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch }))
+  const changeSettings = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), [])
 
   // On a narrow screen the side panels float over the plot, so close them when the window gets narrow.
   useEffect(() => {
@@ -72,70 +80,23 @@ export default function App() {
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)
   }, [])
-  const dragBase = useRef<Plan | null>(null)
-  const dragCancelled = useRef(false)
-
-  // ---------- saving ----------
-  // Save the plan to the library after a short pause (not on every drag step).
-  const libRef = useRef(lib)
-  useEffect(() => {
-    libRef.current = lib
-  }, [lib])
-  useEffect(() => {
-    const t = setTimeout(() => {
-      const out = { ...putPlan(libRef.current, planId, plan), current: planId }
-      saveLibrary(out)
-      setLib(out)
-    }, 400)
-    return () => clearTimeout(t)
-  }, [plan, planId])
-
-  const { reset: resetHistory } = hist
-  const openPlan = useCallback(
-    (id: string, l: Library) => {
-      const entry = l.plans.find((p) => p.id === id) ?? l.plans[0]
-      const out = { ...l, current: entry.id }
-      saveLibrary(out)
-      libRef.current = out
-      setLib(out)
-      setPlanId(entry.id)
-      resetHistory(entry.plan)
-      setSelArr([])
-      setPlacing(null)
-      setFloor(0)
-      setCamera(null)
-      setScope({ kind: 'house' })
-    },
-    [resetHistory],
-  )
-
-  // A share link opens as a NEW plan in the library. Then the link is removed from the address bar,
-  // so a refresh does not load it again and your saved plans stay safe.
-  useEffect(() => {
-    const m = location.hash.match(/plan=([^&]+)/)
-    if (!m) return
-    let stop = false
-    decodeShare(m[1]).then((p) => {
-      if (stop) return
-      history.replaceState(null, '', location.pathname + location.search)
-      if (!p) {
-        setToast('This share link is not valid.')
-        return
-      }
-      const res = addPlan(libRef.current, { ...p, name: `${p.name} (shared)` })
-      openPlan(res.id, res.lib)
-      setToast('The shared plan opened as a new plan. Your other plans are safe.')
-    })
-    return () => {
-      stop = true
-    }
-  }, [openPlan])
 
   useEffect(() => {
     if (!toast) return
     const t = setTimeout(() => setToast(null), 3000)
     return () => clearTimeout(t)
   }, [toast])
+
+  // The item under the pointer is not known after the view changes (no "pointer leave" arrives).
+  // A drag that is open when the 2D plot goes away is stopped.
+  const { cancel: cancelGesture } = hist
+  useEffect(() => {
+    hoverId.current = null
+    if (dragBase.current) {
+      dragBase.current = null
+      cancelGesture()
+    }
+  }, [floor, mode, cancelGesture])
 
   // ---------- sizes ----------
   const sizeOf: SizeOf = useMemo(() => makeSizeOf(data.byName, data.sizes, plan.sizes), [data.byName, data.sizes, plan.sizes])
@@ -148,41 +109,21 @@ export default function App() {
     [data.byName],
   )
 
-  // ---------- derived ----------
-  const list = useMemo(() => shoppingList(plan, data.byName, data.prices), [plan, data.byName, data.prices])
-  const validScope: Scope = useMemo(() => (scope.kind === 'room' && !plan.rooms.some((r) => r.id === scope.id) ? { kind: 'house' } : scope), [scope, plan.rooms])
-  const scopedList = useMemo(
-    () => (validScope.kind === 'house' ? list : shoppingList(scopePlan(plan, validScope), data.byName, data.prices)),
-    [validScope, list, plan, data.byName, data.prices],
-  )
-
-  const issues: Issue[] = useMemo(() => {
-    const out = [...placementIssues(plan), ...pieceIssues(plan, sizeOf), ...wallIssues(plan, sizeOf)]
-    const roomLimit = limitForLevel(ROOM_LIMITS, plan.level)
-    const furnLimit = limitForLevel(FURNITURE_LIMITS, plan.level)
-    if (list.roomCount > 25) out.push({ severity: 'error', ids: [], message: `${list.roomCount} rooms. The game allows 25 rooms at most.` })
-    else if (list.roomCount > roomLimit) out.push({ severity: 'warning', ids: [], message: `${list.roomCount} rooms, but level ${plan.level} allows ${roomLimit}.` })
-    if (list.furnitureCount > 500) out.push({ severity: 'error', ids: [], message: `${list.furnitureCount} furniture pieces. The game allows 500 at most.` })
-    else if (list.furnitureCount > furnLimit) out.push({ severity: 'warning', ids: [], message: `${list.furnitureCount} furniture pieces, but level ${plan.level} allows ${furnLimit}.` })
-    for (const f of [1, 2]) {
-      const ids = plan.rooms.filter((r) => r.floor === f).map((r) => r.id)
-      if (ids.length && plan.level < FLOOR_LEVELS[f]) out.push({ severity: 'warning', ids, floor: f, message: `The ${FLOOR_NAMES[f].toLowerCase()} needs level ${FLOOR_LEVELS[f]}.` })
-    }
-    const tooHigh = list.requirements.filter((r) => r.level > plan.level && Number.isFinite(r.level))
-    if (tooHigh.length) out.push({ severity: 'warning', ids: [], message: `${tooHigh.length} thing(s) need a level above ${plan.level}. Highest: ${tooHigh[0].level} (${tooHigh[0].reason}).` })
-    return out.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1))
-  }, [plan, sizeOf, list])
-
-  const { bad, warn } = useMemo(() => {
-    const bad = new Set<string>()
-    const warn = new Set<string>()
-    for (const i of issues) for (const id of i.ids) (i.severity === 'error' ? bad : warn).add(id)
-    return { bad, warn }
-  }, [issues])
+  // ---------- selection ----------
+  // Only ids that are in the plan count. After an undo, an id can be gone: it stays in selArr,
+  // so a redo selects the item again, but the tools do not act on it.
+  const selKey = useMemo(() => {
+    const ids = new Set<string>()
+    for (const r of plan.rooms) ids.add(r.id)
+    for (const q of plan.pieces) ids.add(q.id)
+    return selArr.filter((id) => ids.has(id)).join('\n')
+  }, [selArr, plan.rooms, plan.pieces])
+  const selection = useMemo(() => new Set(selKey ? selKey.split('\n') : []), [selKey])
 
   const floorRooms = useMemo(() => plan.rooms.filter((r) => r.floor === floor), [plan.rooms, floor])
   const belowRooms = useMemo(() => (floor > 0 && showBelow ? plan.rooms.filter((r) => r.floor === floor - 1) : []), [plan.rooms, floor, showBelow])
   const floorPieces = useMemo(() => plan.pieces.filter((q) => q.floor === floor), [plan.pieces, floor])
+  const floorCounts = useMemo(() => [0, 1, 2].map((f) => plan.rooms.filter((r) => r.floor === f).length), [plan.rooms])
 
   const selRooms = useMemo(() => plan.rooms.filter((r) => selection.has(r.id)), [plan.rooms, selection])
   const selPieces = useMemo(() => plan.pieces.filter((q) => selection.has(q.id)), [plan.pieces, selection])
@@ -190,34 +131,75 @@ export default function App() {
   const onePiece = selPieces.length === 1 && selRooms.length === 0 ? selPieces[0] : null
   const selCount = selRooms.length + selPieces.length
 
-  const roomCost = useMemo(() => (oneRoom ? shoppingList(scopePlan(plan, { kind: 'room', id: oneRoom.id }), data.byName, data.prices).totalGold : 0), [oneRoom, plan, data.byName, data.prices])
+  // ---------- derived (costs and issues) ----------
+  // During a drag the plan changes at each pointer step. The shopping list and the issue list
+  // use a deferred copy, so the drag stays smooth and the lists follow a moment later.
+  const calm = useDeferredValue(plan)
+  const list = useMemo(() => shoppingList(calm, data.byName, data.prices), [calm, data.byName, data.prices])
+  const issues: Issue[] = useMemo(() => planIssues(calm, sizeOf, list), [calm, sizeOf, list])
+  const { bad, warn } = useMemo(() => {
+    const bad = new Set<string>()
+    const warn = new Set<string>()
+    for (const i of issues) for (const id of i.ids) (i.severity === 'error' ? bad : warn).add(id)
+    return { bad, warn }
+  }, [issues])
+
+  // The cost scope follows the menu text: "This floor" is the floor you look at, and
+  // "Selected room" is the room that is selected now (or the last one, while nothing else is selected).
+  const selectedRoomId = oneRoom?.id ?? onePiece?.roomId ?? null
+  const scopeKind = scope.kind
+  const storedRoomId = scope.kind === 'room' ? scope.id : null
+  const validScope: Scope = useMemo(() => {
+    if (scopeKind === 'floor') return { kind: 'floor', floor }
+    if (scopeKind === 'room') {
+      const id = selectedRoomId ?? storedRoomId
+      if (id && plan.rooms.some((r) => r.id === id)) return { kind: 'room', id }
+    }
+    return { kind: 'house' }
+  }, [scopeKind, storedRoomId, selectedRoomId, floor, plan.rooms])
+  const scopedList = useMemo(() => (validScope.kind === 'house' ? list : shoppingList(scopePlan(calm, validScope), data.byName, data.prices)), [validScope, list, calm, data.byName, data.prices])
+  const scopeRoom = plan.rooms.find((r) => r.id === (selectedRoomId ?? (validScope.kind === 'room' ? validScope.id : null))) ?? null
+
+  const oneRoomId = oneRoom?.id
+  const roomCost = useMemo(() => (oneRoomId ? shoppingList(scopePlan(calm, { kind: 'room', id: oneRoomId }), data.byName, data.prices).totalGold : 0), [oneRoomId, calm, data.byName, data.prices])
   const selectionCost = useMemo(() => {
-    if (selCount < 2) return 0
-    const roomIds = new Set(selRooms.map((r) => r.id))
-    const sub: Plan = { ...plan, rooms: selRooms, pieces: plan.pieces.filter((q) => selection.has(q.id) || (q.roomId && roomIds.has(q.roomId))) }
+    if (selection.size < 2) return 0
+    const sub: Plan = { ...calm, rooms: calm.rooms.filter((r) => selection.has(r.id)), pieces: calm.pieces.filter((q) => selection.has(q.id) || (q.roomId && selection.has(q.roomId))) }
     return shoppingList(sub, data.byName, data.prices).totalGold
-  }, [selCount, selRooms, plan, selection, data.byName, data.prices])
+  }, [calm, selection, data.byName, data.prices])
 
   const roomLimit = limitForLevel(ROOM_LIMITS, plan.level)
   const furnLimit = limitForLevel(FURNITURE_LIMITS, plan.level)
   const floorsUsed = new Set(plan.rooms.map((r) => r.floor)).size
+
+  // ---------- camera ----------
   const fit = fitCamera(canvasSize.w, canvasSize.h)
   // With no camera set, show the house (all floors) with some space around it, or the whole plot.
   const hasRooms = plan.rooms.length > 1
   const home = useMemo(() => {
     // With one room or none (a new plan), show the whole plot as a frame of reference.
     if (plan.rooms.length < 2) return fit
-    const rs = plan.rooms.map(roomRect)
-    const x0 = Math.max(-1, Math.min(...rs.map((r) => r.x)) - 6)
-    const y0 = Math.max(-1, Math.min(...rs.map((r) => r.y)) - 6)
-    const x1 = Math.min(PLOT_SIZE + 1, Math.max(...rs.map((r) => r.x + r.w)) + 6)
-    const y1 = Math.min(PLOT_SIZE + 1, Math.max(...rs.map((r) => r.y + r.h)) + 6)
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
+    for (const r of plan.rooms.map(roomRect)) {
+      x0 = Math.min(x0, r.x)
+      y0 = Math.min(y0, r.y)
+      x1 = Math.max(x1, r.x + r.w)
+      y1 = Math.max(y1, r.y + r.h)
+    }
+    x0 = Math.max(-1, x0 - 6)
+    y0 = Math.max(-1, y0 - 6)
+    x1 = Math.min(PLOT_SIZE + 1, x1 + 6)
+    y1 = Math.min(PLOT_SIZE + 1, y1 + 6)
     const s = Math.max(fit.s, Math.min(canvasSize.w / (x1 - x0), canvasSize.h / (y1 - y0)))
     return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s }
     // Only when the plan is opened or the window changes size, not on each edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planId, canvasSize.w, canvasSize.h, hasRooms])
   const cam = camera ?? home
+  const zoomPct = Math.round((cam.s / fit.s) * 100)
 
   // ---------- actions ----------
   const select = useCallback((ids: string[], how: 'set' | 'toggle' | 'add' = 'set') => {
@@ -232,17 +214,17 @@ export default function App() {
     })
   }, [])
 
-  const changeFloor = (f: number) => {
+  const changeFloor = useEvent((f: number) => {
     if (f < 0 || f > 2 || f === floor) return
     setFloor(f)
     setSelArr([])
     setPlacing(null)
-  }
+  })
 
-  const rotate = () => {
+  const rotate = useEvent(() => {
     if (placing) return setPlacing({ ...placing, rot: turn(placing.rot) })
     if (selection.size) apply((p) => rotateSelection(p, selection, sizeOf))
-  }
+  })
   const remove = (ids = selection) => {
     if (!ids.size) return
     apply((p) => deleteSelection(p, ids))
@@ -256,23 +238,14 @@ export default function App() {
     setSelArr(res.ids)
     if (res.full) setToast('There was not enough free space. Some copies are in a corner: move them.')
   }
+  const removeSelected = useEvent(() => remove())
+  const duplicateSelected = useEvent(() => duplicate())
   const nudge = (dx: number, dy: number) => {
     if (selection.size) apply((p) => moveSelection(p, selection, dx, dy, sizeOf))
   }
 
   const updateRoom = (id: string, patch: Partial<PlacedRoom>) => apply((p) => ({ ...p, rooms: p.rooms.map((r) => (r.id === id ? { ...r, ...patch } : r)) }))
-
-  const setWall = (roomId: string, index: number, kind: WallKind) =>
-    apply((p) => ({
-      ...p,
-      rooms: p.rooms.map((r) => {
-        if (r.id !== roomId) return r
-        const walls = { ...(r.walls ?? {}) }
-        if (kind === 'door') delete walls[index]
-        else walls[index] = kind
-        return { ...r, walls: Object.keys(walls).length ? walls : undefined }
-      }),
-    }))
+  const setWall = (roomId: string, index: number, kind: WallKind) => apply((p) => ({ ...p, rooms: p.rooms.map((r) => (r.id === roomId ? setRoomWall(r, index, kind) : r)) }))
 
   const addToRoom = (name: string, room: PlacedRoom | null) => {
     const res = addPieces(plan, name, room, 1, sizeOf, floor)
@@ -337,70 +310,11 @@ export default function App() {
     setCamera({ ...cam, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 })
   }
 
-  const onIssue = (i: Issue) => {
+  const onIssue = useEvent((i: Issue) => {
     if (i.floor != null && i.floor !== floor) setFloor(i.floor)
     setSelArr(i.ids)
     if (mode === '2d') centerOn(i.ids)
-  }
-
-  const zoomBy = (factor: number) => setCamera(zoomCamera(cam, factor))
-  const zoomPct = Math.round((cam.s / fit.s) * 100)
-
-  // ---------- plans ----------
-  const switchPlan = (id: string) => openPlan(id, putPlan(lib, planId, plan))
-  const newPlan = (templateId: string | null) => {
-    const t = TEMPLATES.find((x) => x.id === templateId)
-    const p = t ? buildTemplate(t, sizeOf) : { ...starterPlan(), level: plan.level }
-    const res = addPlan(putPlan(lib, planId, plan), p)
-    openPlan(res.id, res.lib)
-    setToast(t ? `New plan from the “${t.name}” template.` : 'New plan: one Square room and the house portal.')
-  }
-  const duplicatePlan = () => {
-    const res = addPlan(putPlan(lib, planId, plan), { ...plan, name: `${plan.name} (copy)` })
-    openPlan(res.id, res.lib)
-    setToast('Plan copied.')
-  }
-  const deletePlan = () => {
-    if (!confirm(`Delete the plan “${plan.name}”? You cannot undo this.`)) return
-    const next = removePlan(lib, planId)
-    openPlan(next.current, next)
-  }
-  const exportPlan = () => {
-    const blob = new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `${plan.name.replace(/[^\w-]+/g, '_') || 'house'}.poh.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-  }
-  const importPlan = () => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = '.json,application/json'
-    input.onchange = async () => {
-      const file = input.files?.[0]
-      if (!file) return
-      try {
-        const p = sanitizePlan(JSON.parse(await file.text()))
-        if (!p) throw new Error()
-        const res = addPlan(putPlan(lib, planId, plan), p)
-        openPlan(res.id, res.lib)
-        setToast('Plan imported as a new plan.')
-      } catch {
-        setToast('This file is not a valid plan.')
-      }
-    }
-    input.click()
-  }
-  const share = async () => {
-    const url = `${location.origin}${location.pathname}#plan=${await encodeShare(plan)}`
-    try {
-      await navigator.clipboard.writeText(url)
-      setToast(`Share link copied (${url.length} characters).`)
-    } catch {
-      prompt('Copy this link:', url)
-    }
-  }
+  })
 
   // ---------- menus ----------
   const openFurnitureTab = () => {
@@ -408,6 +322,7 @@ export default function App() {
     setPanels((p) => ({ ...p, left: true }))
     setTimeout(() => document.querySelector<HTMLInputElement>('.catalog input[type=search]')?.focus(), 0)
   }
+  const closeMenu = useCallback(() => setMenu(null), [])
 
   const itemMenu = (id: string | null, x: number, y: number) => {
     if (!id) {
@@ -453,203 +368,179 @@ export default function App() {
     setMenu({ x, y, items })
   }
 
-  const doorMenu = (roomId: string, index: number, x: number, y: number) => {
+  // Stable, so the memo'd rooms and pieces on the plot do not draw again on each pan or drag step.
+  const doorMenu = useEvent((roomId: string, index: number, x: number, y: number) => {
     const room = plan.rooms.find((r) => r.id === roomId)
     if (!room) return
     const kind = room.walls?.[index] ?? 'door'
     const opt = (k: WallKind, label: string): MenuItem => ({ label, checked: kind === k, onClick: () => setWall(roomId, index, k) })
     setMenu({ x, y, items: [opt('door', 'Doorway (open)'), opt('window', 'Window'), opt('wall', 'Wall (closed)')] })
-  }
+  })
+  const onHover = useCallback((id: string | null) => {
+    hoverId.current = id
+  }, [])
 
   // ---------- keyboard ----------
-  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {})
-  useEffect(() => {
-    keyRef.current = (e: KeyboardEvent) => {
-      if (isTyping(e.target) && e.key !== 'Escape') return
-      const mod = e.ctrlKey || e.metaKey
-      const k = e.key.toLowerCase()
-      if (mod && k === 'z') {
-        e.preventDefault()
-        if (e.shiftKey) hist.redo()
-        else hist.undo()
-      } else if (mod && k === 'y') {
-        e.preventDefault()
-        hist.redo()
-      } else if (mod && k === 'd') {
-        e.preventDefault()
-        duplicate()
-      } else if (mod && k === 'a') {
-        e.preventDefault()
-        setSelArr([...floorRooms, ...floorPieces].map((o) => o.id))
-      } else if (mod || e.altKey) {
-        return
-      } else if (e.key === 'Escape') {
-        if (menu) setMenu(null)
-        else if (settingsOpen) setSettingsOpen(false)
-        else if (help) setHelp(false)
-        else if (dragBase.current) {
-          dragCancelled.current = true
-          hist.cancel()
-          dragBase.current = null
-        } else if (placing) setPlacing(null)
-        else setSelArr([])
-      } else if (k === 'r') rotate()
-      else if (e.key === 'Delete' || e.key === 'Backspace') remove()
-      else if (k === 'e') {
-        const id = hoverId.current
-        if (id) duplicate(new Set([id]))
-      } else if (k === 'f') setCamera(null)
-      else if (k === 'c') setDrawerOpen((o) => !o)
-      else if (k === '3') setMode((m) => (m === '2d' ? '3d' : '2d'))
-      else if (e.key === '?') setHelp((h) => !h)
-      else if (e.key === 'PageUp') changeFloor(floor + 1)
-      else if (e.key === 'PageDown') changeFloor(floor - 1)
-      else if (e.key.startsWith('Arrow') && selection.size) {
-        e.preventDefault()
-        nudge(e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0)
-      }
+  const onKey = useEvent((e: KeyboardEvent) => {
+    if (isTyping(e.target) && e.key !== 'Escape') return
+    // A dialog is open: only Escape goes to the planner, so keys do not change the plan behind it.
+    if ((help || settingsOpen) && e.key !== 'Escape') return
+    // During a drag, only Escape (stop the drag) is used. Other keys would be lost at the next drag step.
+    if (dragBase.current && e.key !== 'Escape') return
+    const mod = e.ctrlKey || e.metaKey
+    const k = e.key.toLowerCase()
+    if (mod && k === 'z') {
+      e.preventDefault()
+      if (e.shiftKey) hist.redo()
+      else hist.undo()
+    } else if (mod && k === 'y') {
+      e.preventDefault()
+      hist.redo()
+    } else if (mod && k === 'd') {
+      e.preventDefault()
+      duplicate()
+    } else if (mod && k === 'a') {
+      e.preventDefault()
+      setSelArr([...floorRooms, ...floorPieces].map((o) => o.id))
+    } else if (mod || e.altKey) {
+      return
+    } else if (e.key === 'Escape') {
+      if (menu) setMenu(null)
+      else if (settingsOpen) setSettingsOpen(false)
+      else if (help) setHelp(false)
+      else if (dragBase.current) {
+        dragCancelled.current = true
+        hist.cancel()
+        dragBase.current = null
+      } else if (placing) setPlacing(null)
+      else setSelArr([])
+    } else if (k === 'r') rotate()
+    else if (e.key === 'Delete' || e.key === 'Backspace') remove()
+    else if (k === 'e') {
+      const id = hoverId.current
+      if (id) duplicate(new Set([id]))
+    } else if (k === 'f') setCamera(null)
+    else if (k === 'c') setDrawerOpen((o) => !o)
+    else if (k === '3') setMode((m) => (m === '2d' ? '3d' : '2d'))
+    else if (e.key === '?') setHelp((h) => !h)
+    else if (e.key === 'PageUp') changeFloor(floor + 1)
+    else if (e.key === 'PageDown') changeFloor(floor - 1)
+    else if (e.key.startsWith('Arrow') && selection.size) {
+      e.preventDefault()
+      nudge(e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0)
     }
   })
   useEffect(() => {
-    const on = (e: KeyboardEvent) => keyRef.current(e)
-    window.addEventListener('keydown', on)
-    return () => window.removeEventListener('keydown', on)
-  }, [])
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onKey])
+
+  // ---------- stable handlers for the memo'd parts (top bar, toolbar, catalog, cost panel) ----------
+  const onName = useEvent((name: string) => apply((p) => ({ ...p, name })))
+  const onLevel = useEvent((level: number) => apply((p) => ({ ...p, level })))
+  const onSwitchPlan = useEvent(library.switchPlan)
+  const onNewPlan = useEvent(library.newPlan)
+  const onDuplicatePlan = useEvent(library.duplicatePlan)
+  const onDeletePlan = useEvent(library.deletePlan)
+  const onImport = useEvent(library.importPlan)
+  const onExport = useEvent(library.exportPlan)
+  const onShare = useEvent(library.share)
+  const openHelp = useCallback(() => setHelp(true), [])
+  const closeHelp = useCallback(() => setHelp(false), [])
+  const openSettings = useCallback(() => setSettingsOpen(true), [])
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
+  const togglePanel = useCallback((side: 'left' | 'right') => setPanels((p) => ({ ...p, [side]: !p[side] })), [])
+  const zoomBy = useEvent((factor: number) => setCamera(zoomCamera(cam, factor)))
+  const fitView = useCallback(() => setCamera(null), [])
+  const onPickRoom = useEvent((type: string) => {
+    setPlacing(placing?.kind === 'room' && placing.type === type ? null : { kind: 'room', type, rot: 0 })
+    setSelArr([])
+    setMode('2d')
+  })
+  const onPickPiece = useEvent((name: string) => {
+    setPlacing(placing?.kind === 'piece' && placing.name === name ? null : { kind: 'piece', name, rot: 0 })
+    setMode('2d')
+  })
+  const onAddToRoom = useEvent((name: string) => oneRoom && addToRoom(name, oneRoom))
+  const onHave = useEvent((name: string, n: number) =>
+    apply((p) => {
+      const have = { ...p.have }
+      const v = Math.max(0, Math.floor(n) || 0)
+      if (v) have[name] = v
+      else delete have[name]
+      return { ...p, have }
+    }),
+  )
+  const select3d = useCallback((id: string | null) => setSelArr((cur) => (id ? (cur.length === 1 && cur[0] === id ? cur : [id]) : cur.length ? [] : cur)), [])
+  const stopPlacing = useCallback(() => setPlacing(null), [])
+  const onCanvasSize = useCallback((w: number, h: number) => setCanvasSize((s) => (s.w === w && s.h === h ? s : { w, h })), [])
 
   // ---------- render ----------
   const priceDate = data.priceUpdated ? new Date(data.priceUpdated * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'unknown'
-  const outdoorN = plan.pieces.filter((q) => !q.roomId && q.floor === 0).length
 
-  const inspector = (() => {
-    if (onePiece)
-      return (
-        <PiecePanel
-          piece={onePiece}
-          room={plan.rooms.find((r) => r.id === onePiece.roomId) ?? null}
-          furniture={data.byName.get(onePiece.name)}
-          footprint={sizeOf(onePiece.name)}
-          prices={data.prices}
-          level={plan.level}
-          sameCount={plan.pieces.filter((q) => q.name === onePiece.name).length}
-          onRotate={rotate}
-          onDelete={() => remove()}
-          onDuplicate={() => duplicate()}
-          onSelectRoom={() => onePiece.roomId && setSelArr([onePiece.roomId])}
-          onSetSize={(size) =>
-            apply((p) => {
-              const sizes = { ...p.sizes }
-              if (size) sizes[onePiece.name] = size
-              else delete sizes[onePiece.name]
-              return { ...p, sizes }
-            })
-          }
-        />
-      )
-    if (oneRoom)
-      return (
-        <RoomPanel
-          room={oneRoom}
-          counts={countsIn(plan, oneRoom.id)}
-          byName={data.byName}
-          prices={data.prices}
-          level={plan.level}
-          cost={roomCost}
-          onChange={(patch) => updateRoom(oneRoom.id, patch)}
-          onSetCount={(name, n) => {
-            const res = setCount(plan, oneRoom, name, n, sizeOf)
-            apply(() => res.plan)
-            if (res.full) setToast(`No free space for ${name}. It is in the corner: drag it to a free place.`)
-          }}
-          onSelectPiece={(name) => {
-            const q = plan.pieces.find((x) => x.roomId === oneRoom.id && x.name === name)
-            if (q) setSelArr([q.id])
-          }}
-          onRotate={rotate}
-          onDelete={() => remove()}
-          onDuplicate={() => duplicate()}
-          onAddFurniture={openFurnitureTab}
-        />
-      )
-    if (selCount > 1)
-      return (
-        <div className="inspector-body">
-          <div className="insp-head">
-            <h2>{selCount} selected</h2>
-            <span className="muted small">
-              {selRooms.length} room(s) · {selPieces.length} piece(s)
-            </span>
-          </div>
-          <div className="facts">
-            <div>
-              <span>Cost</span>
-              <b>{formatGp(selectionCost)} gp</b>
-            </div>
-          </div>
-          <div className="btn-row">
-            <button onClick={rotate}>⟳ Turn</button>
-            <button onClick={() => duplicate()}>⧉ Duplicate</button>
-            <button className="danger" onClick={() => remove()}>
-              🗑 Delete
-            </button>
-          </div>
-          <p className="hint">Drag one of them to move all. Arrow keys move them 1 tile. Shift-click adds or removes an item.</p>
-        </div>
-      )
-    return (
-      <div className="inspector-body">
-        <div className="insp-head">
-          <h2>{FLOOR_NAMES[floor]}</h2>
-          <span className="muted small">
-            {floorRooms.length} rooms · {floorPieces.length} pieces on this floor
-          </span>
-        </div>
-        {plan.rooms.length <= 1 && plan.pieces.length <= 1 ? (
-          <div className="empty">
-            <p>{plan.rooms.length ? 'This is a Square room and your house portal, as in the game. Build from here:' : 'Start your house:'}</p>
-            <ol className="steps">
-              <li>Pick a room on the left and click the plot. Line up the red doorway marks.</li>
-              <li>Select the room and add furniture.</li>
-              <li>Open the cost panel at the bottom for the shopping list.</li>
-            </ol>
-            <p className="hint">Or start from a template:</p>
-            <div className="btn-col">
-              {TEMPLATES.map((t) => (
-                <button key={t.id} onClick={() => newPlan(t.id)} title={t.about}>
-                  {t.name} <span className="muted small">· level {t.level}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <>
-            <h3>Rooms on this floor</h3>
-            {floorRooms.length === 0 && <p className="hint">No rooms on this floor.</p>}
-            <ul className="room-list">
-              {floorRooms.map((r) => (
-                <li key={r.id}>
-                  <button
-                    className={`link ${bad.has(r.id) ? 'bad-text' : ''}`}
-                    onClick={() => {
-                      setSelArr([r.id])
-                      centerOn([r.id])
-                    }}
-                  >
-                    {roomName(r)}
-                  </button>
-                  <span className="muted small">{plan.pieces.filter((q) => q.roomId === r.id).length} pieces</span>
-                </li>
-              ))}
-            </ul>
-            {floor === 0 && outdoorN > 0 && <p className="hint">Outdoors (garden): {outdoorN} pieces.</p>}
-          </>
-        )}
-        <p className="hint">Click a room or a piece to see its details here. Press ? for all shortcuts.</p>
-      </div>
-    )
-  })()
-
-  const scopeRoomId = oneRoom?.id ?? onePiece?.roomId ?? (validScope.kind === 'room' ? validScope.id : null)
-  const scopeRoom = plan.rooms.find((r) => r.id === scopeRoomId) ?? null
+  const inspector = onePiece ? (
+    <PiecePanel
+      piece={onePiece}
+      room={plan.rooms.find((r) => r.id === onePiece.roomId) ?? null}
+      furniture={data.byName.get(onePiece.name)}
+      picture={data.pictures[onePiece.name]}
+      footprint={sizeOf(onePiece.name)}
+      prices={data.prices}
+      level={plan.level}
+      sameCount={plan.pieces.filter((q) => q.name === onePiece.name).length}
+      onRotate={rotate}
+      onDelete={removeSelected}
+      onDuplicate={duplicateSelected}
+      onSelectRoom={() => onePiece.roomId && setSelArr([onePiece.roomId])}
+      onSetSize={(size) =>
+        apply((p) => {
+          const sizes = { ...p.sizes }
+          if (size) sizes[onePiece.name] = size
+          else delete sizes[onePiece.name]
+          return { ...p, sizes }
+        })
+      }
+    />
+  ) : oneRoom ? (
+    <RoomPanel
+      room={oneRoom}
+      counts={countsIn(plan, oneRoom.id)}
+      byName={data.byName}
+      prices={data.prices}
+      level={plan.level}
+      cost={roomCost}
+      onChange={(patch) => updateRoom(oneRoom.id, patch)}
+      onSetWall={(index, kind) => setWall(oneRoom.id, index, kind)}
+      onSetCount={(name, n) => {
+        const res = setCount(plan, oneRoom, name, n, sizeOf)
+        apply(() => res.plan)
+        if (res.full) setToast(`No free space for ${name}. It is in the corner: drag it to a free place.`)
+      }}
+      onSelectPiece={(name) => {
+        const q = plan.pieces.find((x) => x.roomId === oneRoom.id && x.name === name)
+        if (q) setSelArr([q.id])
+      }}
+      onRotate={rotate}
+      onDelete={removeSelected}
+      onDuplicate={duplicateSelected}
+      onAddFurniture={openFurnitureTab}
+    />
+  ) : selCount > 1 ? (
+    <SelectionPanel rooms={selRooms.length} pieces={selPieces.length} cost={selectionCost} onTurn={rotate} onDuplicate={duplicateSelected} onDelete={removeSelected} />
+  ) : (
+    <FloorPanel
+      plan={plan}
+      floor={floor}
+      floorRooms={floorRooms}
+      pieceCount={floorPieces.length}
+      bad={bad}
+      onPickRoom={(id) => {
+        setSelArr([id])
+        centerOn([id])
+      }}
+      onTemplate={onNewPlan}
+    />
+  )
 
   return (
     <div className={`app ${panels.left ? '' : 'no-left'} ${panels.right ? '' : 'no-right'}`}>
@@ -659,91 +550,49 @@ export default function App() {
         rooms={plan.rooms.length}
         pieces={plan.pieces.length}
         floorsUsed={floorsUsed}
-        plans={lib.plans}
+        plans={library.lib.plans}
         currentId={planId}
         data={data}
-        onName={(name) => apply((p) => ({ ...p, name }))}
-        onLevel={(level) => apply((p) => ({ ...p, level }))}
-        onSwitchPlan={switchPlan}
-        onNewPlan={newPlan}
-        onDuplicatePlan={duplicatePlan}
-        onDeletePlan={deletePlan}
-        onImport={importPlan}
-        onExport={exportPlan}
-        onShare={share}
-        onHelp={() => setHelp(true)}
-        onSettings={() => setSettingsOpen(true)}
+        onName={onName}
+        onLevel={onLevel}
+        onSwitchPlan={onSwitchPlan}
+        onNewPlan={onNewPlan}
+        onDuplicatePlan={onDuplicatePlan}
+        onDeletePlan={onDeletePlan}
+        onImport={onImport}
+        onExport={onExport}
+        onShare={onShare}
+        onHelp={openHelp}
+        onSettings={openSettings}
         onResync={resync}
       />
 
-      <div className="toolbar" role="toolbar" aria-label="Tools">
-        <button className={`icon panel-toggle ${panels.left ? 'on' : ''}`} onClick={() => setPanels((p) => ({ ...p, left: !p.left }))} title="Show or hide the catalog" aria-label="Catalog">
-          ☰
-        </button>
-        <div className="group">
-          <button onClick={hist.undo} disabled={!hist.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
-            ↶
-          </button>
-          <button onClick={hist.redo} disabled={!hist.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">
-            ↷
-          </button>
-        </div>
-        <div className="group">
-          <button onClick={rotate} disabled={!selection.size && !placing} title="Turn (R)">
-            ⟳ <span className="lbl">Turn</span>
-          </button>
-          <button onClick={() => duplicate()} disabled={!selection.size} title="Duplicate (Ctrl+D)">
-            ⧉ <span className="lbl">Duplicate</span>
-          </button>
-          <button onClick={() => remove()} disabled={!selection.size} className="danger" title="Delete (Del)">
-            🗑 <span className="lbl">Delete</span>
-          </button>
-        </div>
-        <div className="group floors" role="radiogroup" aria-label="Floor">
-          {FLOOR_NAMES.map((n, i) => (
-            <button key={n} role="radio" aria-checked={floor === i} className={floor === i ? 'on' : ''} onClick={() => changeFloor(i)} title={plan.level < FLOOR_LEVELS[i] ? `${n}: needs level ${FLOOR_LEVELS[i]}` : `${n} (Page Up / Page Down)`}>
-              {['Ground', 'First', 'Second'][i]}
-              <span className="muted"> {plan.rooms.filter((r) => r.floor === i).length}</span>
-              {plan.level < FLOOR_LEVELS[i] && <span className="lock">🔒</span>}
-            </button>
-          ))}
-        </div>
-        {mode === '2d' ? (
-          <label className="check small" title="Show the rooms of the floor below">
-            <input type="checkbox" checked={showBelow} onChange={(e) => setShowBelow(e.target.checked)} disabled={floor === 0} /> Floor below
-          </label>
-        ) : (
-          <label className="check small" title="Show the floors above this one">
-            <input type="checkbox" checked={allFloors3d} onChange={(e) => setAllFloors3d(e.target.checked)} /> All floors
-          </label>
-        )}
-        <div className="spacer" />
-        {mode === '2d' && (
-          <div className="group zoom">
-            <button onClick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">
-              −
-            </button>
-            <span className="zoom-pct">{zoomPct}%</span>
-            <button onClick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">
-              +
-            </button>
-            <button onClick={() => setCamera(null)} title="Show the whole house (F)">
-              Fit
-            </button>
-          </div>
-        )}
-        <div className="group seg-2">
-          <button className={mode === '2d' ? 'on' : ''} onClick={() => setMode('2d')} title="Edit on the 2D plan (3)">
-            2D
-          </button>
-          <button className={mode === '3d' ? 'on' : ''} onClick={() => setMode('3d')} title="3D preview (3)">
-            3D
-          </button>
-        </div>
-        <button className={`icon panel-toggle ${panels.right ? 'on' : ''}`} onClick={() => setPanels((p) => ({ ...p, right: !p.right }))} title="Show or hide the details" aria-label="Details">
-          ⓘ
-        </button>
-      </div>
+      <Toolbar
+        panels={panels}
+        onTogglePanel={togglePanel}
+        canUndo={hist.canUndo}
+        canRedo={hist.canRedo}
+        onUndo={hist.undo}
+        onRedo={hist.redo}
+        hasSelection={selection.size > 0}
+        canTurn={selection.size > 0 || !!placing}
+        onTurn={rotate}
+        onDuplicate={duplicateSelected}
+        onDelete={removeSelected}
+        floor={floor}
+        floorCounts={floorCounts}
+        level={plan.level}
+        onFloor={changeFloor}
+        mode={mode}
+        onMode={setMode}
+        showBelow={showBelow}
+        onShowBelow={setShowBelow}
+        allFloors={allFloors3d}
+        onAllFloors={setAllFloors3d}
+        zoomPct={zoomPct}
+        onZoom={zoomBy}
+        onFit={fitView}
+      />
 
       <div className="workspace">
         {panels.left && (
@@ -751,22 +600,16 @@ export default function App() {
             tab={catalogTab}
             onTab={setCatalogTab}
             furniture={data.furniture}
+            pictures={data.pictures}
             prices={data.prices}
             level={plan.level}
             placing={placing}
             roomsFull={plan.rooms.length >= roomLimit}
             furnitureFull={plan.pieces.length >= furnLimit}
             targetRoom={oneRoom ? roomName(oneRoom) : null}
-            onPickRoom={(type) => {
-              setPlacing(placing?.kind === 'room' && placing.type === type ? null : { kind: 'room', type, rot: 0 })
-              setSelArr([])
-              setMode('2d')
-            }}
-            onPickPiece={(name) => {
-              setPlacing(placing?.kind === 'piece' && placing.name === name ? null : { kind: 'piece', name, rot: 0 })
-              setMode('2d')
-            }}
-            onAddToRoom={(name) => oneRoom && addToRoom(name, oneRoom)}
+            onPickRoom={onPickRoom}
+            onPickPiece={onPickPiece}
+            onAddToRoom={onAddToRoom}
           />
         )}
 
@@ -785,26 +628,26 @@ export default function App() {
               labels={settings.labels}
               camera={cam}
               onCamera={setCamera}
-              onSize={(w, h) => setCanvasSize({ w, h })}
+              onSize={onCanvasSize}
               onSelect={select}
               onPlace={place}
               onDrop={drop}
               onDragMove={onDragMove}
               onDragEnd={onDragEnd}
-              onHover={(id) => (hoverId.current = id)}
+              onHover={onHover}
               onContextMenu={itemMenu}
               onDoorMenu={doorMenu}
-              onCancelPlacing={() => setPlacing(null)}
+              onCancelPlacing={stopPlacing}
             />
           ) : (
             <Suspense fallback={<div className="view3d loading">Loading the 3D view…</div>}>
-              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} byCategory={byCategory} onSelect={(id) => setSelArr(id ? [id] : [])} />
+              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} byCategory={byCategory} onSelect={select3d} />
             </Suspense>
           )}
           {placing && (
             <div className="placing-bar">
               Placing <b>{placing.kind === 'room' ? ROOM_BY_ID[placing.type].name : placing.name}</b> · click the plot · R turns · Esc stops{' '}
-              <button className="link" onClick={() => setPlacing(null)}>
+              <button className="link" onClick={stopPlacing}>
                 Stop
               </button>
             </div>
@@ -830,44 +673,24 @@ export default function App() {
         selectedRoomName={scopeRoom ? roomName(scopeRoom) : null}
         list={scopedList}
         houseTotal={list.totalGold}
-        plan={plan}
+        plan={calm}
         byName={data.byName}
         prices={data.prices}
         level={plan.level}
         priceDate={priceDate}
         issues={issues}
         onIssue={onIssue}
-        onHave={(name, n) =>
-          apply((p) => {
-            const have = { ...p.have }
-            const v = Math.max(0, Math.floor(n) || 0)
-            if (v) have[name] = v
-            else delete have[name]
-            return { ...p, have }
-          })
-        }
+        onHave={onHave}
         onToast={setToast}
       />
 
-      <footer className="credit">
-        Data and prices from the{' '}
-        <a href="https://runescape.wiki/" target="_blank" rel="noreferrer">
-          RuneScape Wiki
-        </a>{' '}
-        (
-        <a href="https://creativecommons.org/licenses/by-nc-sa/3.0/" target="_blank" rel="noreferrer">
-          CC BY-NC-SA 3.0
-        </a>
-        ). Not made by or connected to Jagex. RuneScape is a trademark of Jagex Ltd. Plot {PLOT_SIZE}×{PLOT_SIZE} tiles.
-      </footer>
-
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-      {help && <HelpOverlay onClose={() => setHelp(false)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
+      {help && <HelpOverlay onClose={closeHelp} />}
       {settingsOpen && (
         <SettingsPanel
           settings={settings}
           onChange={changeSettings}
-          onClose={() => setSettingsOpen(false)}
+          onClose={closeSettings}
           onResync={() => {
             resync()
             setToast('Syncing with the RuneScape Wiki…')

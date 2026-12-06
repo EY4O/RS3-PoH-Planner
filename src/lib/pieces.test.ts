@@ -53,13 +53,26 @@ describe('furniture placement', () => {
   })
 
   it('reports overlap, wall crossing, trees indoors and outside the plot', () => {
-    const r = room({})
+    // The room is at (8, 8), in the working area of the plot.
+    const r = room({ x: 8, y: 8 })
+    const at = (p: Partial<Piece> = {}) => piece({ ...p, x: 8 + (p.x ?? 0), y: 8 + (p.y ?? 0) })
     const msgs = (pieces: Piece[]) => pieceIssues(plan([r], pieces), sizeOf).map((i) => i.message)
-    expect(msgs([piece({}), piece({ x: 1 })])[0]).toMatch(/overlaps/)
-    expect(msgs([piece({}), piece({ name: 'Rug' }), piece({ name: 'Painting' })])).toEqual([])
-    expect(msgs([piece({ x: 7, roomId: null })])[0]).toMatch(/crosses a room wall/)
-    expect(msgs([piece({ name: 'Oak tree' })])[0]).toMatch(/trees cannot go indoors/)
-    expect(msgs([piece({ x: 47, roomId: null })])[0]).toMatch(/outside the plot/)
+    expect(msgs([at({}), at({ x: 1 })])[0]).toMatch(/overlaps/)
+    expect(msgs([at({}), at({ name: 'Rug' }), at({ name: 'Painting' })])).toEqual([])
+    expect(msgs([at({ x: 7, roomId: null })])[0]).toMatch(/crosses a room wall/)
+    expect(msgs([at({ name: 'Oak tree' })])[0]).toMatch(/trees cannot go indoors/)
+    expect(msgs([piece({ x: 47, y: 20, roomId: null })])[0]).toMatch(/outside the working area/)
+  })
+
+  it('keeps garden pieces off the border tiles of the plot (west 1, north 2, east 2, south 1)', () => {
+    const msgs = (x: number, y: number) => pieceIssues(plan([], [piece({ x, y, roomId: null })]), sizeOf).map((i) => i.message)
+    // An Oak table is 2×2. The working area is x 1..45 and y 2..46.
+    expect(msgs(1, 2)).toEqual([])
+    expect(msgs(44, 45)).toEqual([])
+    expect(msgs(0, 10)[0]).toMatch(/border tiles/)
+    expect(msgs(10, 1)[0]).toMatch(/border tiles/)
+    expect(msgs(45, 10)[0]).toMatch(/border tiles/)
+    expect(msgs(10, 46)[0]).toMatch(/border tiles/)
   })
 
   it('turns furniture with its room', () => {

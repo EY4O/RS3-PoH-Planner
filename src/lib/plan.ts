@@ -1,4 +1,6 @@
 import {
+  inBuildArea,
+  DEFAULT_FLOOR_STYLE,
   FLOOR_LEVELS,
   FLOOR_NAMES,
   FLOOR_STYLE_BY_ID,
@@ -65,7 +67,7 @@ export const PORTAL_SPOT = { x: 23, y: 35 }
 
 /** What a new player sees: one Square in the middle of the plot and the house portal below it. */
 export function starterPlan(): Plan {
-  const room: PlacedRoom = { id: newId(), type: 'square', floor: 0, x: 20, y: 16, rot: 0, stairs: false, floorStyle: 'wood' }
+  const room: PlacedRoom = { id: newId(), type: 'square', floor: 0, x: 20, y: 16, rot: 0, stairs: false, floorStyle: DEFAULT_FLOOR_STYLE }
   const portal: Piece = { id: newId(), name: HOUSE_PORTAL, floor: 0, ...PORTAL_SPOT, rot: 0, roomId: null }
   return { ...emptyPlan(), rooms: [room], pieces: [portal] }
 }
@@ -116,8 +118,9 @@ export function adjoins(a: Rect, b: Rect): boolean {
   return false
 }
 
+/** Is the rectangle in the working area of the plot (not on the border tiles)? */
 export function inPlot(r: Rect): boolean {
-  return r.x >= 0 && r.y >= 0 && r.x + r.w <= PLOT_SIZE && r.y + r.h <= PLOT_SIZE
+  return inBuildArea(r)
 }
 
 export type Severity = 'error' | 'warning'
@@ -138,7 +141,7 @@ export function placementIssues(plan: Plan): Issue[] {
     const a = rooms[i]
     const ra = roomRect(a)
     const nameA = roomName(a)
-    if (!inPlot(ra)) issues.push({ severity: 'error', ids: [a.id], floor: a.floor, message: `${nameA} is outside the 48×48 plot.` })
+    if (!inPlot(ra)) issues.push({ severity: 'error', ids: [a.id], floor: a.floor, message: `${nameA} is outside the working area of the plot. You cannot build on the dark border tiles.` })
     for (let j = i + 1; j < rooms.length; j++) {
       const b = rooms[j]
       if (b.floor !== a.floor) continue
@@ -377,28 +380,43 @@ export function decodePlan(s: string): Plan | null {
   }
 }
 
+/** Limits for a plan from a file, a share link or the browser storage. The game allows 25 rooms and 500 pieces. */
+export const MAX_PLAN_ROOMS = 100
+export const MAX_PLAN_PIECES = 2000
+
 export function sanitizePlan(v: unknown): Plan | null {
   if (!v || typeof v !== 'object') return null
   const p = v as Partial<Plan> & { rooms?: unknown[]; pieces?: unknown[] }
   if (!Array.isArray(p.rooms)) return null
   const rooms: PlacedRoom[] = []
   const pieces: Piece[] = []
+  /** Room ids that are the same as in the input (a piece can only point to one of these). */
+  const keptIds = new Set<string>()
   const rot = (n: unknown) => ([0, 90, 180, 270].includes(Number(n)) ? Number(n) : 0) as Rotation
-  for (const r of p.rooms as (Partial<PlacedRoom> & { furniture?: Record<string, unknown> })[]) {
+  // Each id is used one time only: a second item with the same id gets a new id.
+  const seen = new Set<string>()
+  const uniqueId = (v: unknown) => {
+    const id = typeof v === 'string' && v && !seen.has(v) ? v : newId()
+    seen.add(id)
+    return id
+  }
+  for (const r of (p.rooms as (Partial<PlacedRoom> & { furniture?: Record<string, unknown> })[]).slice(0, MAX_PLAN_ROOMS)) {
     if (!r || typeof r.type !== 'string' || !ROOM_BY_ID[r.type]) continue
+    const oldId = r.id
     const room: PlacedRoom = {
-      id: typeof r.id === 'string' ? r.id : newId(),
+      id: uniqueId(r.id),
       type: r.type,
       floor: clampInt(r.floor, 0, 2),
-      x: clampInt(r.x, -16, PLOT_SIZE),
-      y: clampInt(r.y, -16, PLOT_SIZE),
+      x: clampInt(r.x, -16, PLOT_SIZE, 0),
+      y: clampInt(r.y, -16, PLOT_SIZE, 0),
       rot: rot(r.rot),
       stairs: !!r.stairs,
-      floorStyle: typeof r.floorStyle === 'string' && FLOOR_STYLE_BY_ID[r.floorStyle] ? r.floorStyle : 'wood',
+      floorStyle: typeof r.floorStyle === 'string' && FLOOR_STYLE_BY_ID[r.floorStyle] ? r.floorStyle : DEFAULT_FLOOR_STYLE,
       label: typeof r.label === 'string' ? r.label.slice(0, 40) : undefined,
       walls: sanitizeWalls(r.walls),
     }
     rooms.push(room)
+    if (typeof oldId === 'string' && oldId === room.id) keptIds.add(oldId)
     // Version 1 plans kept furniture counts per room: turn them into pieces at the room corner.
     if (r.furniture && typeof r.furniture === 'object') {
       for (const [name, n] of Object.entries(r.furniture)) {
@@ -407,18 +425,21 @@ export function sanitizePlan(v: unknown): Plan | null {
       }
     }
   }
-  const roomIds = new Set(rooms.map((r) => r.id))
+  const floorOf = new Map(rooms.map((r) => [r.id, r.floor]))
   if (Array.isArray(p.pieces)) {
-    for (const q of p.pieces as Partial<Piece>[]) {
+    for (const q of (p.pieces as Partial<Piece>[]).slice(0, MAX_PLAN_PIECES)) {
       if (!q || typeof q.name !== 'string') continue
+      const floor = clampInt(q.floor, 0, 2)
+      // A piece stays in its room only if that room is in the plan and on the same floor.
+      const inRoom = typeof q.roomId === 'string' && keptIds.has(q.roomId) && floorOf.get(q.roomId) === floor
       pieces.push({
-        id: typeof q.id === 'string' ? q.id : newId(),
+        id: uniqueId(q.id),
         name: q.name.slice(0, 120),
-        floor: clampInt(q.floor, 0, 2),
-        x: clampInt(q.x, -16, PLOT_SIZE + 16),
-        y: clampInt(q.y, -16, PLOT_SIZE + 16),
+        floor,
+        x: clampInt(q.x, -16, PLOT_SIZE + 16, 0),
+        y: clampInt(q.y, -16, PLOT_SIZE + 16, 0),
         rot: rot(q.rot),
-        roomId: typeof q.roomId === 'string' && roomIds.has(q.roomId) ? q.roomId : null,
+        roomId: inRoom ? q.roomId! : null,
       })
     }
   }
@@ -441,10 +462,18 @@ export function sanitizePlan(v: unknown): Plan | null {
     name: typeof p.name === 'string' ? p.name.slice(0, 60) : 'My dream house',
     level: p.level == null ? 99 : clampInt(p.level, 1, 120),
     rooms,
-    pieces: pieces.slice(0, 2000),
+    pieces: pieces.slice(0, MAX_PLAN_PIECES),
     sizes,
     have,
   }
+}
+
+/** Set one doorway of a room to a doorway, a window or a wall. A doorway is the default, so it is not stored. */
+export function setRoomWall(room: PlacedRoom, index: number, kind: WallKind): PlacedRoom {
+  const walls = { ...(room.walls ?? {}) }
+  if (kind === 'door') delete walls[index]
+  else walls[index] = kind
+  return { ...room, walls: Object.keys(walls).length ? walls : undefined }
 }
 
 function sanitizeWalls(v: unknown): Record<number, WallKind> | undefined {
@@ -456,9 +485,10 @@ function sanitizeWalls(v: unknown): Record<number, WallKind> | undefined {
   return Object.keys(out).length ? out : undefined
 }
 
-function clampInt(v: unknown, min: number, max: number): number {
+/** Round and limit a number. A value that is not a number gives `fallback` (the minimum if there is none). */
+function clampInt(v: unknown, min: number, max: number, fallback = min): number {
   const n = Math.round(Number(v))
-  if (!Number.isFinite(n)) return min
+  if (v == null || !Number.isFinite(n)) return fallback
   return Math.max(min, Math.min(max, n))
 }
 

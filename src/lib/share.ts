@@ -19,7 +19,7 @@ async function pipe(bytes: Uint8Array, stream: CompressionStream | Decompression
   return new Uint8Array(await new Response(out).arrayBuffer())
 }
 
-/** Compact form: furniture sizes the player set and "I have" counts stay out of share links. */
+/** Compact form: the "I have" counts stay out of share links. Furniture sizes that the player set stay in. */
 export async function encodeShare(plan: Plan): Promise<string> {
   const slim = { ...plan, have: {} }
   const bytes = new TextEncoder().encode(JSON.stringify(slim))

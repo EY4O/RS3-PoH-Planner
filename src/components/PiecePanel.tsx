@@ -1,13 +1,16 @@
 import { FLOOR_NAMES } from '../data/rooms'
 import type { Footprint } from '../data/sizes'
-import { wikiImage, wikiUrl, type Furniture } from '../data/wiki'
+import { PICTURE_WIDTH, wikiImage, wikiThumb, wikiUrl, type Furniture, type Picture } from '../data/wiki'
 import { pieceSize } from '../lib/pieces'
 import { formatGp, pieceCost, roomName, type Piece, type PlacedRoom } from '../lib/plan'
+import CommitInput from './CommitInput'
 
 interface Props {
   piece: Piece
   room: PlacedRoom | null
   furniture: Furniture | undefined
+  /** Wiki picture of the furniture page (most are the in-game look), if there is one. */
+  picture: Picture | undefined
   footprint: Footprint
   prices: Record<string, number>
   level: number
@@ -25,14 +28,19 @@ const SOURCE_TEXT: Record<Footprint['source'], string> = {
   custom: 'Your size. It is used for each piece with this name.',
 }
 
-export default function PiecePanel({ piece, room, furniture, footprint, prices, level, sameCount, onRotate, onDelete, onDuplicate, onSelectRoom, onSetSize }: Props) {
+export default function PiecePanel({ piece, room, furniture, picture, footprint, prices, level, sameCount, onRotate, onDelete, onDuplicate, onSelectRoom, onSetSize }: Props) {
   const { w, h } = pieceSize(footprint, piece.rot)
   const cost = furniture ? pieceCost(furniture, prices) : null
-  const clamp = (v: number) => Math.max(1, Math.min(16, v || 1))
+  const clamp = (v: number) => Math.max(1, Math.min(16, Math.round(v) || 1))
   return (
     <div className="inspector-body">
+      {picture && (
+        <a className="piece-photo" key={picture[0]} href={wikiUrl(piece.name)} target="_blank" rel="noreferrer" title="Open on the wiki">
+          <img src={wikiThumb(picture, PICTURE_WIDTH)} alt={`${piece.name} in the game`} onError={(e) => (e.currentTarget.parentElement!.style.display = 'none')} />
+        </a>
+      )}
       <div className="insp-head row">
-        <img className="piece-img" src={wikiImage(piece.name)} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
+        <img className="piece-img" key={piece.name} src={wikiImage(piece.name)} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
         <div className="grow">
           <a className="piece-title" href={wikiUrl(piece.name)} target="_blank" rel="noreferrer">
             {piece.name} ↗
@@ -100,11 +108,11 @@ export default function PiecePanel({ piece, room, furniture, footprint, prices, 
       <div className="row">
         <label className="check small">
           Width
-          <input type="number" min={1} max={16} value={footprint.w} onChange={(e) => onSetSize([clamp(Number(e.target.value)), footprint.h])} />
+          <CommitInput type="number" min={1} max={16} value={footprint.w} onCommit={(v) => onSetSize([clamp(Number(v)), footprint.h])} />
         </label>
         <label className="check small">
           Depth
-          <input type="number" min={1} max={16} value={footprint.h} onChange={(e) => onSetSize([footprint.w, clamp(Number(e.target.value))])} />
+          <CommitInput type="number" min={1} max={16} value={footprint.h} onCommit={(v) => onSetSize([footprint.w, clamp(Number(v))])} />
         </label>
         {footprint.source === 'custom' && (
           <button className="link small" onClick={() => onSetSize(null)}>

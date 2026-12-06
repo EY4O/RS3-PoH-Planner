@@ -1,6 +1,6 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ROOM_TYPES } from '../data/rooms'
-import { wikiUrl, type Furniture } from '../data/wiki'
+import { PICTURE_WIDTH, wikiImage, wikiThumb, wikiUrl, type Furniture, type Picture } from '../data/wiki'
 import { formatGp, pieceCost, shortGp } from '../lib/plan'
 import { shapePath } from '../lib/shapes'
 import { DRAG_TYPE, type Placing } from '../lib/camera'
@@ -9,6 +9,8 @@ interface Props {
   tab: 'rooms' | 'furniture'
   onTab: (t: 'rooms' | 'furniture') => void
   furniture: Furniture[]
+  /** Wiki picture of each furniture page, for the hover preview. */
+  pictures: Record<string, Picture>
   prices: Record<string, number>
   level: number
   placing: Placing
@@ -34,7 +36,7 @@ export const RoomIcon = memo(function RoomIcon({ type }: { type: string }) {
   )
 })
 
-export default function Catalog(props: Props) {
+export default memo(function Catalog(props: Props) {
   const { tab, onTab, furniture, prices, level, placing } = props
   return (
     <aside className="catalog">
@@ -78,9 +80,28 @@ export default function Catalog(props: Props) {
       )}
     </aside>
   )
-}
+})
 
-function FurnitureList({ furniture, prices, level, placing, furnitureFull, targetRoom, onPickPiece, onAddToRoom }: Props) {
+const PREVIEW_DELAY = 250
+const PREVIEW_HEIGHT = 270
+
+function FurnitureList({ furniture, pictures, prices, level, placing, furnitureFull, targetRoom, onPickPiece, onAddToRoom }: Props) {
+  // Hover preview: a card with the in-game picture, at the right of the catalog. Mouse only.
+  const [preview, setPreview] = useState<{ item: Furniture; left: number; top: number } | null>(null)
+  const timer = useRef(0)
+  const hidePreview = () => {
+    window.clearTimeout(timer.current)
+    setPreview(null)
+  }
+  const showPreview = (item: Furniture, row: HTMLElement) => {
+    window.clearTimeout(timer.current)
+    if (!pictures[item.name]) return setPreview(null)
+    const r = row.getBoundingClientRect()
+    const top = Math.max(8, Math.min(r.top - 24, window.innerHeight - PREVIEW_HEIGHT - 8))
+    timer.current = window.setTimeout(() => setPreview({ item, left: r.right + 10, top }), PREVIEW_DELAY)
+  }
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
   const [myLevel, setMyLevel] = useState(false)
@@ -121,14 +142,25 @@ function FurnitureList({ furniture, prices, level, placing, furnitureFull, targe
         Click an item, then click the plot. Or drag it onto the plot.
         {targetRoom ? ` “+” adds it to ${targetRoom}.` : ''}
       </p>
-      <ul className="furn-cards">
+      <ul className="furn-cards" onScroll={hidePreview}>
         {shown.map((f) => {
           const c = pieceCost(f, prices)
           const locked = (f.level ?? 0) > level
           const active = placing?.kind === 'piece' && placing.name === f.name
           return (
-            <li key={f.name} className={`furn-card ${locked ? 'locked' : ''} ${active ? 'on' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, `piece:${f.name}`)}>
+            <li
+              key={f.name}
+              className={`furn-card ${locked ? 'locked' : ''} ${active ? 'on' : ''}`}
+              draggable
+              onDragStart={(e) => {
+                hidePreview()
+                e.dataTransfer.setData(DRAG_TYPE, `piece:${f.name}`)
+              }}
+              onPointerEnter={(e) => e.pointerType === 'mouse' && showPreview(f, e.currentTarget)}
+              onPointerLeave={hidePreview}
+            >
               <button className="furn-pick" onClick={() => onPickPiece(f.name)} title={f.materials.map((m) => `${m.qty}× ${m.name}`).join(', ') || 'No recipe on the wiki'}>
+                <img className="furn-icon" src={wikiImage(f.name)} alt="" loading="lazy" width={26} height={26} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
                 <span className="furn-name">
                   {f.name}
                   {f.plans && <span className="tag plans">plans</span>}
@@ -155,6 +187,15 @@ function FurnitureList({ furniture, prices, level, placing, furnitureFull, targe
         {matches.length > shown.length && <li className="hint">Showing {shown.length} of {matches.length}. Search to find more.</li>}
         {matches.length === 0 && <li className="hint">No furniture matches.</li>}
       </ul>
+      {preview && (
+        <div className="furn-preview" style={{ left: preview.left, top: preview.top }} aria-hidden>
+          <img key={preview.item.name} src={wikiThumb(pictures[preview.item.name], PICTURE_WIDTH)} alt="" />
+          <strong>{preview.item.name}</strong>
+          <span className="furn-meta">
+            Lvl {preview.item.level ?? '?'} · {preview.item.subcategory || preview.item.category}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

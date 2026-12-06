@@ -2,6 +2,7 @@ import { FLOOR_NAMES, FLOOR_STYLES, ROOM_BY_ID } from '../data/rooms'
 import type { Furniture } from '../data/wiki'
 import { formatGp, pieceCost, shortGp, type PlacedRoom, type WallKind } from '../lib/plan'
 import { wallKind } from '../lib/walls'
+import CommitInput from './CommitInput'
 
 interface Props {
   room: PlacedRoom
@@ -12,6 +13,7 @@ interface Props {
   /** Full cost of the room: room coins, floor style and all its furniture (sub-builds too). */
   cost: number
   onChange: (patch: Partial<PlacedRoom>) => void
+  onSetWall: (index: number, kind: WallKind) => void
   onSetCount: (name: string, count: number) => void
   onSelectPiece: (name: string) => void
   onRotate: () => void
@@ -22,19 +24,13 @@ interface Props {
 
 const KIND_TEXT: Record<WallKind, string> = { door: 'Doorway', window: 'Window', wall: 'Wall' }
 
-export default function RoomPanel({ room, counts, byName, prices, level, cost, onChange, onSetCount, onSelectPiece, onRotate, onDelete, onDuplicate, onAddFurniture }: Props) {
+export default function RoomPanel({ room, counts, byName, prices, level, cost, onChange, onSetWall, onSetCount, onSelectPiece, onRotate, onDelete, onDuplicate, onAddFurniture }: Props) {
   const t = ROOM_BY_ID[room.type]
   const entries = Object.entries(counts).filter(([, n]) => n > 0)
-  const setWall = (i: number, k: WallKind) => {
-    const walls = { ...(room.walls ?? {}) }
-    if (k === 'door') delete walls[i]
-    else walls[i] = k
-    onChange({ walls: Object.keys(walls).length ? walls : undefined })
-  }
   return (
     <div className="inspector-body">
       <div className="insp-head">
-        <input className="title-input" value={room.label ?? ''} placeholder={t.name} aria-label="Room name" onChange={(e) => onChange({ label: e.target.value })} />
+        <CommitInput className="title-input" value={room.label ?? ''} placeholder={t.name} aria-label="Room name" maxLength={40} onCommit={(label) => onChange({ label })} />
         <span className="muted small">
           {t.name} · {FLOOR_NAMES[room.floor]} · {t.w}×{t.h}
         </span>
@@ -86,7 +82,7 @@ export default function RoomPanel({ room, counts, byName, prices, level, cost, o
           {t.doors.map((_, i) => (
             <li key={i}>
               <span>Mark {i + 1}</span>
-              <select value={wallKind(room, i)} onChange={(e) => setWall(i, e.target.value as WallKind)} aria-label={`Mark ${i + 1}`}>
+              <select value={wallKind(room, i)} onChange={(e) => onSetWall(i, e.target.value as WallKind)} aria-label={`Mark ${i + 1}`}>
                 {(['door', 'window', 'wall'] as WallKind[]).map((k) => (
                   <option key={k} value={k}>
                     {KIND_TEXT[k]}

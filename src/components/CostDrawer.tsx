@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { FLOOR_NAMES } from '../data/rooms'
 import { wikiUrl, type Furniture } from '../data/wiki'
+import { downloadFile, fileBase } from '../lib/download'
 import { stillNeed, toCsv } from '../lib/csv'
 import { countsIn, formatGp, pieceCost, roomName, shortGp, type Issue, type Plan, type ShoppingList } from '../lib/plan'
+import CommitInput from './CommitInput'
 
 export type Scope = { kind: 'house' } | { kind: 'floor'; floor: number } | { kind: 'room'; id: string }
 
@@ -38,7 +40,7 @@ function toText(list: ShoppingList, have: Record<string, number>): string {
   return lines.join('\n')
 }
 
-export default function CostDrawer(props: Props) {
+export default memo(function CostDrawer(props: Props) {
   const { open, expanded, tab, list, plan, level, issues, scope } = props
   const have = plan.have
   const [hideDone, setHideDone] = useState(false)
@@ -46,14 +48,7 @@ export default function CostDrawer(props: Props) {
   const haveGp = list.materials.reduce((s, m) => s + Math.min(m.qty, have[m.name] ?? 0) * (m.unitPrice ?? 0), 0)
   const left = list.totalGold - haveGp
 
-  const download = () => {
-    const blob = new Blob([toCsv(list, have)], { type: 'text/csv' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `${plan.name.replace(/[^\w-]+/g, '_') || 'house'}-shopping-list.csv`
-    a.click()
-    URL.revokeObjectURL(a.href)
-  }
+  const download = () => downloadFile(`${fileBase(plan.name)}-shopping-list.csv`, toCsv(list, have), 'text/csv')
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(toText(list, have))
@@ -67,7 +62,7 @@ export default function CostDrawer(props: Props) {
   return (
     <section className={`drawer ${open ? 'open' : ''} ${expanded ? 'expanded' : ''}`} aria-label="Cost and issues">
       <header className="drawer-head">
-        <button className="drawer-toggle" onClick={() => props.onOpen(!open)} aria-expanded={open} title="Show or hide (C)">
+        <button className="drawer-toggle" onClick={() => props.onOpen(!open)} aria-expanded={open} aria-label="Cost panel" title="Show or hide (C)">
           {open ? '▾' : '▴'}
         </button>
         <div className="seg small">
@@ -178,7 +173,7 @@ export default function CostDrawer(props: Props) {
                       </td>
                       <td className="num">{formatGp(m.qty)}</td>
                       <td className="num">
-                        <input className="have" type="number" min={0} value={have[m.name] ?? 0} aria-label={`I have ${m.name}`} onChange={(e) => props.onHave(m.name, Number(e.target.value))} />
+                        <CommitInput className="have" type="number" min={0} value={have[m.name] ?? 0} aria-label={`I have ${m.name}`} onCommit={(v) => props.onHave(m.name, Number(v))} />
                       </td>
                       <td className="num">{formatGp(need)}</td>
                       <td className="num">{m.unitPrice != null ? formatGp(m.unitPrice) : <span className="muted">no GE price</span>}</td>
@@ -194,7 +189,7 @@ export default function CostDrawer(props: Props) {
       )}
     </section>
   )
-}
+})
 
 function Card({ label, value, sub, big, warn }: { label: string; value: string; sub?: string; big?: boolean; warn?: boolean }) {
   return (
