@@ -467,11 +467,9 @@ export default function App() {
   const onPickRoom = useEvent((type: string) => {
     setPlacing(placing?.kind === 'room' && placing.type === type ? null : { kind: 'room', type, rot: 0 })
     setSelArr([])
-    setMode('2d')
   })
   const onPickPiece = useEvent((name: string) => {
     setPlacing(placing?.kind === 'piece' && placing.name === name ? null : { kind: 'piece', name, rot: 0 })
-    setMode('2d')
   })
   const onAddToRoom = useEvent((name: string) => oneRoom && addToRoom(name, oneRoom))
   const onHave = useEvent((name: string, n: number) =>
@@ -657,7 +655,7 @@ export default function App() {
             />
           ) : (
             <Suspense fallback={<div className="view3d loading">Loading the 3D view…</div>}>
-              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} roofs={roofs3d} models={gameModels ? modelIndex : null} byCategory={byCategory} onSelect={select3d} />
+              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} roofs={roofs3d} models={gameModels ? modelIndex : null} byCategory={byCategory} placing={placing} onSelect={select3d} onPlace={place} onDrop={drop} onDragMove={onDragMove} onDragEnd={onDragEnd} />
             </Suspense>
           )}
           {placing && (
@@ -668,7 +666,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {mode === '3d' && <div className="placing-bar">3D preview · drag to orbit · right-drag to pan · wheel to zoom · edit on the 2D plan</div>}
+          {mode === '3d' && !placing && <div className="placing-bar">Drag to orbit · right-drag to pan · wheel to zoom · click an item, then drag it to move it</div>}
           {mode === '2d' && plan.rooms.length === 0 && !placing && <div className="stage-empty">Pick a room on the left, then click here to place it.</div>}
         </main>
 

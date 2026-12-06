@@ -8,7 +8,7 @@ React 19, TypeScript and Vite. The 3D preview uses three.js and loads only when 
 src/App.tsx                 The editor: view state, selection, actions, keyboard, layout
 src/App.css                 Design tokens, the 5 themes and all styles (narrow-screen, touch and print rules)
 src/components/Canvas.tsx   The 2D plot: camera (zoom, pan, pinch), rooms, pieces, drag, box select, drop
-src/components/View3D.tsx   The 3D preview (three.js). It draws a frame only when something changes
+src/components/View3D.tsx   The 3D view (three.js): look at the house, place items and move them. It draws a frame only when something changes
 src/components/furniture3d.ts  The 3D furniture shapes, made from boxes, cylinders, cones and spheres
 src/components/modelGeometry.ts  Loads a local game model for the 3D preview (dev server only)
 src/components/Catalog.tsx  Rooms and Furniture tabs on the left
@@ -27,7 +27,7 @@ src/data/wiki.ts            Wiki Bucket API, GE price and picture fetch and pars
 src/lib/plan.ts             Plan model, placement rules, shopping list, starter plan, checks for imported plans
 src/lib/pieces.ts           Furniture footprints, room tiles, free spots, furniture rules
 src/lib/walls.ts            Doorway positions and doorway rules
-src/lib/issues.ts           All problems of a plan in one list
+src/lib/issues.ts           All problems of a plan in one list, and the check for the green or red preview in 3D
 src/lib/ops.ts              Pure edit operations (move, turn, duplicate, delete, add)
 src/lib/paths.ts            Cobblestone path shapes and their stones (used by the 2D plot and the 3D view)
 src/lib/furnitureLook.ts    Which 3D shape and colours a furniture name gets, and how the measured size and colours change them (no three.js, so tests can run it)
