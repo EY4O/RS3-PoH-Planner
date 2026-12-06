@@ -86,7 +86,7 @@ Double-click `Start RS3 House Planner.bat`. The first start installs the package
 <details>
 <summary><b>📏 Furniture sizes</b></summary>
 
-The wiki doesn't list how many tiles a piece of furniture takes. Until exact sizes from the game files are added (`public/data/sizes.json`), sizes are estimated from the furniture type and name, for example 2×3 for a bed or 1×1 for a chair. If a size is wrong, select the piece and change its width and depth: your size is used for every piece with that name.
+The wiki doesn't list how many tiles a piece of furniture takes, so the sizes come from the game's own object data (`public/data/sizes.json`), which covers almost every item. The few pieces that couldn't be matched are estimated from the furniture type and name. If a size is wrong, select the piece and change its width and depth: your size is used for every piece with that name.
 </details>
 
 <details>

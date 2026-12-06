@@ -43,7 +43,15 @@ npm run sync-data   # refresh public/data from the wiki
 
 ## Exact furniture sizes
 
-`public/data/sizes.json` (optional) maps a furniture name to `[width, depth]` in tiles. When it exists, those sizes replace the estimates. They come from the object definitions in the game cache. Game cache files go in `cache/`, which git ignores: never commit them.
+`public/data/sizes.json` maps a furniture name to `[width, depth]` in tiles. Those sizes replace the estimates in `src/data/sizes.ts`; a name that is not in the file keeps its estimate. The sizes come from the object definitions in the game cache.
+
+To refresh the file after a game update:
+
+1. Close the game.
+2. Copy `js5-16.jcache` from the game's cache folder (for the Steam version: `steamapps/common/RuneScape/RuneScape/`) into `cache/`. Git ignores `cache/`: never commit game files.
+3. Run `python scripts/export-sizes.py --report` (Python 3.10 or later, no packages needed).
+
+The script matches object names to wiki furniture names. Wiki names with a variant in brackets, such as `Picket fence (4-tile)`, share one object name in the game, so the script picks the variant by its size. `--report` lists the names that got no exact size. If the script warns that objects could not be read, the game added a new opcode: compare the table in the script with `src/opcodes/locs.jsonc` in [skillbert/rsmv](https://github.com/skillbert/rsmv).
 
 ## Deploying
 
