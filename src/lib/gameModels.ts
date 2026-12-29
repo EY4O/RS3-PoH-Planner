@@ -26,11 +26,12 @@ export async function fetchModelIndex(): Promise<ModelIndex | null> {
 
 const SWITCH_KEY = 'poh-game-models'
 
+/** On until the player turns it off. It does nothing where there is no list of local models. */
 export function loadModelSwitch(): boolean {
   try {
-    return localStorage.getItem(SWITCH_KEY) === '1'
+    return localStorage.getItem(SWITCH_KEY) !== '0'
   } catch {
-    return false
+    return true
   }
 }
 

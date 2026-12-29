@@ -72,7 +72,8 @@ export function parseBucketRows(rows: BucketRow[]): Furniture[] {
   const out: Furniture[] = []
   for (const row of rows) {
     const name = row['furniture.page_name']
-    if (!name || seen.has(name)) continue
+    // A page about building plans (an item) is not a furniture piece.
+    if (!name || seen.has(name) || name.startsWith('Furniture plans:')) continue
     seen.add(name)
     let level: number | null = null
     let xp: number | null = null

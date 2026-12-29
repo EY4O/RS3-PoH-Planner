@@ -1,21 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { BUILD_AREA, PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
+import { houseStyle } from '../data/houseStyles'
+import { PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
 import { DRAG_TYPE, type Placing } from '../lib/camera'
-import { applyMeasured, furnitureLook, shade, type MeasuredRow } from '../lib/furnitureLook'
 import type { ModelIndex } from '../lib/gameModels'
 import { canPlace } from '../lib/issues'
 import { pieceRect, pieceSize, roomForRect, roomHasTile, type SizeOf } from '../lib/pieces'
-import { overlaps, roomRect, roomSize, type Plan, type PlacedRoom } from '../lib/plan'
-import { shapePoints } from '../lib/shapes'
-import { roomDoors, rotatePoint } from '../lib/walls'
-import { buildFurniture, SHARED_GEOMETRY, type MatFn } from './furniture3d'
-import { loadModels, modelGeometry } from './modelGeometry'
+import { roomRect, roomSize, type Plan, type PlacedRoom } from '../lib/plan'
+import { roomOutline } from '../lib/walls'
+import { canWalk, stairsAt, walkStart } from '../lib/walk'
+import { SHARED_GEOMETRY, type MatFn } from './furniture3d'
+import { buildBeams, buildRoof, buildSlab, buildStairs, buildWalls, floorTexture, houseMaterials, roomCentre, SLAB, STOREY, WALL_H, type HouseMaterials, type WallMode, type WallSide } from './houseMesh'
+import { loadModels } from './modelGeometry'
+import { drawnMaterial, modelMaterial } from './surfaceMaterial'
+import { buildPiece, loadLooks, type Looks } from './pieceMesh'
+import { makeScenery, type Daylight, type Scenery } from './scenery'
+
+export interface View3DHandle {
+  /** The view as a PNG picture, with no grid and no marks. */
+  photo: () => Promise<Blob | null>
+}
 
 interface Props {
-  /** Theme id: the sky and ground colours follow it. */
-  theme: string
+  ref?: Ref<View3DHandle>
   plan: Plan
   floor: number
   allFloors: boolean
@@ -23,14 +31,27 @@ interface Props {
   selection: Set<string>
   /** Show roofs on the rooms that have no room above them. */
   roofs: boolean
+  /** Whole walls, whole walls with the near ones cut away, or low walls. */
+  walls: WallMode
+  daylight: Daylight
+  /** Walk through the house at eye height. */
+  walk: boolean
+  onWalkEnd: () => void
+  /** The floor that the player walks on changed (stairs). */
+  onWalkFloor: (floor: number) => void
   /** Game models from this PC, by furniture name. Null: use the drawn shapes. */
   models: ModelIndex | null
   byCategory: (name: string) => { category: string; subcategory: string }
   /** The room or piece in the hand (selected in the catalog), or null. */
   placing: Placing
+  /** The wheel turns the item in the hand (Alt + wheel zooms), as in the game. */
+  wheelTurns: boolean
+  onTurnPlacing: (steps: number) => void
   onSelect: (id: string | null) => void
+  /** A free doorway was clicked. */
+  onDoor: (roomId: string, index: number, clientX: number, clientY: number) => void
   /** Put the item in the hand at this tile (its top-left tile) on the current floor. */
-  onPlace: (x: number, y: number) => void
+  onPlace: (x: number, y: number, more: boolean) => void
   /** An item was dragged from the catalog and dropped at this plot position. */
   onDrop: (data: string, x: number, y: number) => void
   /** The selected items are dragged by this number of tiles from where the drag started. */
@@ -38,26 +59,8 @@ interface Props {
   onDragEnd: (moved: boolean) => void
 }
 
-const STOREY = 3
-const WALL_H = 2.6
-const WALL_T = 0.16
-
-const FLOOR_COLOURS: Record<string, number> = {
-  wood: 0x8a6440,
-  teak: 0x9c6b3c,
-  mahogany: 0x6e3b2a,
-  'herringbone-light': 0xb08a5c,
-  'herringbone-dark': 0x6b4a30,
-  paving: 0x9a9488,
-  'grey-flagstone': 0x7d7d7d,
-  'red-flagstone': 0x8c5548,
-  'dark-stone': 0x4a4a4f,
-  terracotta: 0xb4643c,
-  'kitchen-tile': 0xc8c0b0,
-  'temple-tile': 0xa89a70,
-  straw: 0xc8b060,
-  mud: 0x6a5238,
-}
+const EYE = 1.55
+const WALK_SPEED = 4.2
 
 /**
  * The wall that a wall piece hangs on: the side of its tiles where the room ends.
@@ -79,251 +82,48 @@ function wallSide(room: PlacedRoom | undefined, rect: { x: number; y: number; w:
   return sides[first]
 }
 
-/** Measured sizes and colours of the furniture (public/data/looks.json). Loaded one time, when the 3D view opens. */
-let looksRequest: Promise<Record<string, MeasuredRow>> | null = null
-function loadLooks(): Promise<Record<string, MeasuredRow>> {
-  looksRequest ??= fetch(`${import.meta.env.BASE_URL}data/looks.json`)
-    .then((r) => (r.ok ? (r.json() as Promise<{ looks?: Record<string, MeasuredRow> }>) : null))
-    .then((d) => d?.looks ?? {})
-    .catch(() => ({}))
-  return looksRequest
+/** Is the object and everything above it in the scene visible? */
+function shown(o: THREE.Object3D | null): boolean {
+  for (; o; o = o.parent) if (!o.visible) return false
+  return true
 }
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-
-/**
- * Scale and move a drawn shape so that it fills the box of the game model ([x0, x1, y0, y1, z0, z1] in tiles).
- * A floor piece keeps its bottom on the floor. An axis where the model is flat (a rug) is not changed.
- */
-function fitToBox(g: THREE.Group, box: number[], onFloor: boolean) {
-  g.updateMatrixWorld(true)
-  const drawn = new THREE.Box3()
-  g.traverse((o) => {
-    if (o instanceof THREE.Mesh) drawn.expandByObject(o)
-  })
-  if (drawn.isEmpty()) return
-  const lo = drawn.min.toArray()
-  const hi = drawn.max.toArray()
-  const scale = [1, 1, 1]
-  const move = [0, 0, 0]
-  for (let a = 0; a < 3; a++) {
-    const from = a === 1 && onFloor ? Math.max(0, box[2]) : box[a * 2]
-    const want = box[a * 2 + 1] - from
-    const have = hi[a] - lo[a]
-    if (want < 0.04 || have < 0.02) continue
-    scale[a] = clamp(want / have, 0.3, 4)
-    // The centre of the shape goes to the centre of the box. The bottom of a floor piece stays on the floor.
-    move[a] = a === 1 && onFloor ? from - lo[a] * scale[a] : (from + box[a * 2 + 1]) / 2 - ((lo[a] + hi[a]) / 2) * scale[a]
-  }
-  g.scale.set(scale[0], scale[1], scale[2])
-  g.position.set(move[0], move[1], move[2])
-  // A glow is a round picture: it must stay round when the shape is made wider or higher.
-  const mean = Math.cbrt(scale[0] * scale[1] * scale[2])
-  g.traverse((o) => {
-    if (o instanceof THREE.Sprite) o.scale.set((o.scale.x * mean) / scale[0], (o.scale.y * mean) / scale[1], 1)
-  })
-}
-
-const css = (c: number) => '#' + c.toString(16).padStart(6, '0')
-const floorTextures = new Map<string, THREE.Texture>()
-
-/**
- * A drawn pattern for a floor style (planks, stone slabs, tiles). One picture covers 2 x 2 tiles
- * and repeats. No picture files: the pattern is drawn on a small canvas.
- */
-function floorTexture(style: string, base: number): THREE.Texture {
-  const hit = floorTextures.get(style)
-  if (hit) return hit
-  const N = 128
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = N
-  const g = canvas.getContext('2d')!
-  let seed = style.length * 7919 + 13
-  const rand = () => {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff
-    return seed / 0x7fffffff
-  }
-  g.fillStyle = css(base)
-  g.fillRect(0, 0, N, N)
-  const line = css(shade(base, 0.62))
-  if (/herringbone/.test(style)) {
-    // Short boards in a zigzag.
-    for (let cy = 0; cy < 8; cy++)
-      for (let cx = 0; cx < 8; cx++) {
-        g.fillStyle = css(shade(base, 0.9 + rand() * 0.22))
-        g.fillRect(cx * 16, cy * 16, 16, 16)
-        g.strokeStyle = line
-        g.beginPath()
-        const up = (cx + cy) % 2 === 1
-        g.moveTo(cx * 16, cy * 16 + (up ? 16 : 0))
-        g.lineTo(cx * 16 + 16, cy * 16 + (up ? 0 : 16))
-        g.stroke()
-      }
-  } else if (/wood|teak|mahogany/.test(style)) {
-    // Long boards with end joints.
-    for (let r = 0; r < 8; r++) {
-      let x = -Math.floor(rand() * 60)
-      while (x < N) {
-        const len = 50 + Math.floor(rand() * 50)
-        g.fillStyle = css(shade(base, 0.88 + rand() * 0.24))
-        g.fillRect(x, r * 16, len, 16)
-        g.fillStyle = line
-        g.fillRect(x + len - 1, r * 16, 1, 16)
-        x += len
-      }
-      g.fillStyle = line
-      g.fillRect(0, r * 16, N, 1)
-    }
-  } else if (/tile|terracotta/.test(style)) {
-    // Square tiles, four for each game tile.
-    for (let cy = 0; cy < 4; cy++)
-      for (let cx = 0; cx < 4; cx++) {
-        g.fillStyle = css(shade(base, ((cx + cy) % 2 ? 0.93 : 1.07) + rand() * 0.05))
-        g.fillRect(cx * 32 + 1, cy * 32 + 1, 30, 30)
-      }
-  } else if (/straw|mud/.test(style)) {
-    for (let i = 0; i < 420; i++) {
-      g.fillStyle = css(shade(base, 0.8 + rand() * 0.4))
-      g.fillRect(rand() * N, rand() * N, style === 'straw' ? 9 : 4, style === 'straw' ? 1.5 : 3)
-    }
-  } else {
-    // Stone slabs in rows, with mortar lines.
-    g.fillStyle = line
-    g.fillRect(0, 0, N, N)
-    for (let r = 0; r < 4; r++)
-      for (let c = -1; c < 2; c++) {
-        g.fillStyle = css(shade(base, 0.86 + rand() * 0.26))
-        g.fillRect(c * 64 + (r % 2 ? 32 : 0) + 1.5, r * 32 + 1.5, 61, 29)
-      }
-  }
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(0.5, 0.5)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  floorTextures.set(style, tex)
-  return tex
-}
-
-/** A roof for a rectangular room: four sloped sides that meet in a ridge. w and d include the overhang. */
-function hipRoof(w: number, d: number, h: number): THREE.BufferGeometry {
-  const x = w / 2
-  const z = d / 2
-  const rx = Math.max(0, (w - d) / 2)
-  const rz = Math.max(0, (d - w) / 2)
-  const A = [-x, 0, -z]
-  const B = [x, 0, -z]
-  const C = [x, 0, z]
-  const D = [-x, 0, z]
-  const R1 = [-rx, h, -rz]
-  const R2 = [rx, h, rz]
-  const tris = w >= d ? [A, B, R2, A, R2, R1, C, D, R1, C, R1, R2, B, C, R2, D, A, R1] : [D, A, R1, D, R1, R2, B, C, R2, B, R2, R1, A, B, R1, C, D, R2]
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tris.flat()), 3))
-  geo.computeVertexNormals()
-  return geo
-}
-
-/** Plot-space outline of a room. */
-function roomOutline(r: Pick<PlacedRoom, 'type' | 'rot' | 'x' | 'y'>): [number, number][] {
-  const t = ROOM_BY_ID[r.type]
-  return shapePoints(t.shape, t.w, t.h).map(([u, v]) => {
-    const [x, y] = rotatePoint(u, v, t.w, t.h, r.rot)
-    return [r.x + x, r.y + y]
-  })
-}
-
-/** Build the wall segments of a room edge, leaving gaps for doorways and windows. */
-function addWalls(group: THREE.Group, r: PlacedRoom, base: number, wallMat: THREE.Material, glassMat: THREE.Material, trimMat: THREE.Material) {
-  const pts = roomOutline(r)
-  const doors = roomDoors(r)
-  for (let i = 0; i < pts.length; i++) {
-    const [ax, ay] = pts[i]
-    const [bx, by] = pts[(i + 1) % pts.length]
-    const len = Math.hypot(bx - ax, by - ay)
-    if (len < 0.01) continue
-    const ux = (bx - ax) / len
-    const uy = (by - ay) / len
-    // Openings on this edge, as [from, to, kind] in distance along the edge.
-    const open: [number, number, 'door' | 'window'][] = []
-    for (const d of doors) {
-      if (d.kind === 'wall') continue
-      const horiz = Math.abs(uy) < 1e-6
-      const vert = Math.abs(ux) < 1e-6
-      if ((d.o === 'h' && !horiz) || (d.o === 'v' && !vert)) continue
-      const along = (d.x - ax) * ux + (d.y - ay) * uy
-      const off = Math.abs((d.x - ax) * uy - (d.y - ay) * ux)
-      if (off > 1e-6 || along < 0.99 || along > len - 0.99) continue
-      open.push([along - 1, along + 1, d.kind])
-    }
-    open.sort((a, b) => a[0] - b[0])
-    const seg = (from: number, to: number, y0: number, y1: number, mat: THREE.Material, thick = WALL_T) => {
-      if (to - from < 0.01) return
-      const geo = new THREE.BoxGeometry(to - from, y1 - y0, thick)
-      const m = new THREE.Mesh(geo, mat)
-      const mid = (from + to) / 2
-      m.position.set(ax + ux * mid, base + (y0 + y1) / 2, ay + uy * mid)
-      m.rotation.y = -Math.atan2(uy, ux)
-      m.userData.id = r.id
-      group.add(m)
-    }
-    // A base board along each solid part of the wall, and a frame around each opening.
-    const FRAME = WALL_T + 0.08
-    const solid = (from: number, to: number) => {
-      seg(from, to, 0, WALL_H, wallMat)
-      seg(from, to, 0, 0.14, trimMat, WALL_T + 0.05)
-    }
-    let at = 0
-    for (const [from, to, kind] of open) {
-      solid(at, from)
-      if (kind === 'window') {
-        seg(from, to, 0, 0.9, wallMat)
-        seg(from, to, 0, 0.14, trimMat, WALL_T + 0.05)
-        seg(from + 0.08, to - 0.08, 0.92, 1.96, glassMat, WALL_T * 0.5)
-        seg(from, to, 2.0, WALL_H, wallMat)
-        seg(from - 0.06, to + 0.06, 0.84, 0.92, trimMat, WALL_T + 0.16)
-        seg(from, to, 1.96, 2.06, trimMat, FRAME)
-        seg(from, from + 0.08, 0.92, 1.96, trimMat, FRAME)
-        seg(to - 0.08, to, 0.92, 1.96, trimMat, FRAME)
-        seg((from + to) / 2 - 0.025, (from + to) / 2 + 0.025, 0.92, 1.96, trimMat, WALL_T + 0.02)
-        seg(from + 0.08, to - 0.08, 1.42, 1.47, trimMat, WALL_T + 0.02)
-      } else {
-        seg(from, to, 2.1, WALL_H, wallMat)
-        seg(from, from + 0.1, 0, 2.1, trimMat, FRAME)
-        seg(to - 0.1, to, 0, 2.1, trimMat, FRAME)
-        seg(from, to, 2.02, 2.14, trimMat, FRAME)
-      }
-      at = to
-    }
-    solid(at, len)
-  }
-}
-
-export default function View3D({ theme, plan, floor, allFloors, sizeOf, selection, roofs, models, byCategory, placing, onSelect, onPlace, onDrop, onDragMove, onDragEnd }: Props) {
+export default function View3D(props: Props) {
+  const { ref, plan, floor, allFloors, sizeOf, selection, roofs, walls, daylight, walk, models, byCategory, placing, onDrop } = props
   const wrap = useRef<HTMLDivElement>(null)
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer
     scene: THREE.Scene
     camera: THREE.PerspectiveCamera
     controls: OrbitControls
+    scenery: Scenery
     /** Rooms and furniture: built again when the plan changes. */
     house: THREE.Group
     /** Outlines of the selected items: built again when the selection changes (cheap). */
     marks: THREE.Group
     /** The preview of the item in the hand. */
     ghost: THREE.Group
+    /** Walls and wall pieces that hide when the camera looks at their outside. */
+    sides: WallSide[]
+    wallPieces: { g: THREE.Object3D; id: string; nx: number; nz: number }[]
+    cutaway: boolean
     /** Draw one frame. The view draws only when something changed, not 60 times each second. */
     invalidate: () => void
+    /** Hide the walls between the camera and the rooms. */
+    cut: () => void
     /** The plot position under the pointer, on the floor surface of a storey. */
     plotAt: (e: { clientX: number; clientY: number }, storey: number) => { x: number; y: number } | null
     /** Put the preview under the pointer again (after the plan, the floor or the item changed). */
     moveGhost: () => void
+    /** Start or stop the walk. */
+    setWalk: (on: boolean) => void
   } | null>(null)
   /** Counts the builds of the house, so the selection outlines are made again after each build. */
   const [built, setBuilt] = useState(0)
   /** Counts the loads of game models, so the house is built again when new models are ready. */
   const [modelsReady, setModelsReady] = useState(0)
-  const [looks, setLooks] = useState<Record<string, MeasuredRow> | null>(null)
+  const [looks, setLooks] = useState<Looks | null>(null)
+  const [nearStairs, setNearStairs] = useState('')
   useEffect(() => {
     let live = true
     void loadLooks().then((l) => live && setLooks(l))
@@ -332,10 +132,24 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     }
   }, [])
   // The pointer handlers are made one time: they read the newest values from here.
-  const live = useRef({ plan, floor, sizeOf, selection, placing, onSelect, onPlace, onDragMove, onDragEnd })
+  const live = useRef(props)
   useEffect(() => {
-    live.current = { plan, floor, sizeOf, selection, placing, onSelect, onPlace, onDragMove, onDragEnd }
+    live.current = props
   })
+
+  useImperativeHandle(ref, () => ({
+    photo: () =>
+      new Promise((done) => {
+        const c = ctx.current
+        if (!c) return done(null)
+        const hidden = [c.marks, c.ghost, c.scenery.build].map((o) => [o, o.visible] as const)
+        hidden.forEach(([o]) => (o.visible = false))
+        c.renderer.render(c.scene, c.camera)
+        c.renderer.domElement.toBlob((b) => done(b), 'image/png')
+        hidden.forEach(([o, v]) => (o.visible = v))
+        c.invalidate()
+      }),
+  }))
 
   // Set up the renderer once.
   useEffect(() => {
@@ -347,76 +161,146 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     renderer.shadowMap.autoUpdate = false
     el.appendChild(renderer.domElement)
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color(0x1d2230)
-    scene.fog = new THREE.Fog(0x1d2230, 90, 160)
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500)
-    camera.position.set(PLOT_SIZE / 2 + 28, 42, PLOT_SIZE / 2 + 46)
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 900)
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.target.set(PLOT_SIZE / 2, 0, PLOT_SIZE / 2)
+    // Start with the house in the middle of the view.
+    const rects = live.current.plan.rooms.map(roomRect)
+    const x0 = Math.min(PLOT_SIZE / 2 - 6, ...rects.map((r) => r.x))
+    const x1 = Math.max(PLOT_SIZE / 2 + 6, ...rects.map((r) => r.x + r.w))
+    const y0 = Math.min(PLOT_SIZE / 2 - 6, ...rects.map((r) => r.y))
+    const y1 = Math.max(PLOT_SIZE / 2 + 6, ...rects.map((r) => r.y + r.h))
+    const far = Math.max(x1 - x0, y1 - y0) * 0.92 + 9
+    controls.target.set((x0 + x1) / 2, 0.5, (y0 + y1) / 2)
+    camera.position.set(controls.target.x + far * 0.52, far * 0.86, controls.target.z + far * 0.86)
     controls.enableDamping = true
-    controls.maxPolarAngle = Math.PI / 2 - 0.05
+    controls.maxPolarAngle = Math.PI / 2 - 0.04
     controls.minDistance = 4
-    controls.maxDistance = 160
+    controls.maxDistance = 120
     controls.update()
 
-    // Soft light from the sky, a warm sun with soft shadows, and a weak cool light from the other side.
-    scene.add(new THREE.HemisphereLight(0xe6edff, 0x57452f, 1.35))
-    const sun = new THREE.DirectionalLight(0xfff1dc, 2.3)
-    sun.position.set(PLOT_SIZE + 20, 60, -10)
-    sun.target.position.set(PLOT_SIZE / 2, 0, PLOT_SIZE / 2)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(2048, 2048)
-    Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 160 })
-    // Soft shadow edges. (The PCFSoftShadowMap type is not used: with it the ground was not drawn in a software renderer.)
-    sun.shadow.radius = 3
-    sun.shadow.bias = -0.0004
-    sun.shadow.normalBias = 0.03
-    scene.add(sun, sun.target)
-    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.55)
-    fill.position.set(-20, 30, PLOT_SIZE + 30)
-    scene.add(fill)
-
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(PLOT_SIZE, PLOT_SIZE), new THREE.MeshStandardMaterial({ color: 0x4f7a3a }))
-    ground.name = 'ground'
-    ground.rotation.x = -Math.PI / 2
-    ground.position.set(PLOT_SIZE / 2, 0, PLOT_SIZE / 2)
-    ground.receiveShadow = true
-    scene.add(ground)
-    // The border tiles where the game does not let you build are darker (the plot minus the working area).
-    const edge = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(PLOT_SIZE, 0), new THREE.Vector2(PLOT_SIZE, PLOT_SIZE), new THREE.Vector2(0, PLOT_SIZE)])
-    edge.holes.push(
-      new THREE.Path([
-        new THREE.Vector2(BUILD_AREA.x0, BUILD_AREA.y0),
-        new THREE.Vector2(BUILD_AREA.x0, BUILD_AREA.y1),
-        new THREE.Vector2(BUILD_AREA.x1, BUILD_AREA.y1),
-        new THREE.Vector2(BUILD_AREA.x1, BUILD_AREA.y0),
-      ]),
-    )
-    const border = new THREE.Mesh(new THREE.ShapeGeometry(edge), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }))
-    // The shape is drawn in plan coordinates (x, y). Turned flat, plan y becomes the depth (z).
-    // The turn makes the face point down, so the material shows both sides.
-    border.rotation.x = Math.PI / 2
-    border.position.y = 0.006
-    scene.add(border)
-    const grid = new THREE.GridHelper(PLOT_SIZE, PLOT_SIZE, 0x2f4a24, 0x45663a)
-    grid.position.set(PLOT_SIZE / 2, 0.01, PLOT_SIZE / 2)
-    scene.add(grid)
-
+    const scenery = makeScenery(scene, renderer)
     const house = new THREE.Group()
-    scene.add(house)
     const marks = new THREE.Group()
-    scene.add(marks)
     const ghost = new THREE.Group()
     ghost.visible = false
-    scene.add(ghost)
+    scene.add(house, marks, ghost)
     let dirty = true
     const invalidate = () => {
       dirty = true
     }
-    ctx.current = { renderer, scene, camera, controls, house, marks, ghost, invalidate, plotAt: () => null, moveGhost: () => {} }
+    /** The walls whose outside looks at the camera are low, so you see into the rooms. */
+    const cut = () => {
+      const c = ctx.current
+      if (!c) return
+      const d = camera.position.clone().sub(controls.target).normalize()
+      let changed = false
+      const hides = (nx: number, nz: number) => c.cutaway && nx * d.x + nz * d.z > 0.14
+      for (const s of c.sides) {
+        const hide = hides(s.nx, s.nz)
+        if (s.full.visible === hide) {
+          s.full.visible = !hide
+          s.stub.visible = hide
+          changed = true
+        }
+      }
+      for (const p of c.wallPieces) {
+        const hide = hides(p.nx, p.nz) && !live.current.selection.has(p.id)
+        if (p.g.visible === hide) {
+          p.g.visible = !hide
+          changed = true
+        }
+      }
+      if (changed) renderer.shadowMap.needsUpdate = true
+    }
+    // ---- Walk ----
+    let steps: { x: number; y: number; floor: number; yaw: number; pitch: number; keys: Set<string>; last: number; back: THREE.Vector3 } | null = null
+    const stairsHint = () => {
+      if (!steps) return setNearStairs('')
+      const s = stairsAt(live.current.plan, steps.floor, steps.x, steps.y)
+      setNearStairs(s.up && s.down ? 'E goes up, Q goes down' : s.up ? 'E goes up the stairs' : s.down ? 'Q goes down the stairs' : '')
+    }
+    const lookAhead = () => {
+      if (!steps) return
+      camera.position.set(steps.x, steps.floor * STOREY + SLAB + EYE, steps.y)
+      camera.rotation.set(steps.pitch, steps.yaw, 0, 'YXZ')
+      dirty = true
+    }
+    const setWalk = (on: boolean) => {
+      if (on === !!steps) return
+      if (on) {
+        const { plan, selection, floor } = live.current
+        const at = walkStart(plan, selection, floor)
+        steps = { ...at, pitch: -0.04, keys: new Set(), last: performance.now(), back: camera.position.clone() }
+        controls.enabled = false
+        camera.fov = 68
+        live.current.onWalkFloor(at.floor)
+      } else {
+        camera.position.copy(steps!.back)
+        steps = null
+        controls.enabled = true
+        camera.fov = 42
+        controls.update()
+      }
+      camera.updateProjectionMatrix()
+      scenery.build.visible = !on
+      marks.visible = !on
+      stairsHint()
+      lookAhead()
+      invalidate()
+    }
+    const walkFrame = () => {
+      if (!steps) return
+      const now = performance.now()
+      const dt = Math.min(0.1, (now - steps.last) / 1000)
+      steps.last = now
+      const k = (...n: string[]) => (n.some((x) => steps!.keys.has(x)) ? 1 : 0)
+      const ahead = k('w', 'arrowup') - k('s', 'arrowdown')
+      const side = k('d') - k('a')
+      const turn = k('arrowleft') - k('arrowright')
+      if (!ahead && !side && !turn) return
+      steps.yaw += turn * 2.1 * dt
+      const v = WALK_SPEED * (k('shift') ? 1.9 : 1) * dt * (ahead && side ? 0.71 : 1)
+      const [sin, cos] = [Math.sin(steps.yaw), Math.cos(steps.yaw)]
+      const dx = (-sin * ahead + cos * side) * v
+      const dy = (-cos * ahead - sin * side) * v
+      // One axis at a time, so you slide along a wall.
+      const p = live.current.plan
+      if (dx && canWalk(p, steps.floor, steps.x, steps.y, steps.x + dx, steps.y)) steps.x += dx
+      if (dy && canWalk(p, steps.floor, steps.x, steps.y, steps.x, steps.y + dy)) steps.y += dy
+      stairsHint()
+      lookAhead()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (!steps) return
+      const key = e.key.toLowerCase()
+      if (e.type === 'keyup') return void steps.keys.delete(key)
+      if (key === 'escape') return live.current.onWalkEnd()
+      if (e.ctrlKey || e.metaKey) return
+      if (key === 'e' || key === 'q') {
+        const s = stairsAt(live.current.plan, steps.floor, steps.x, steps.y)
+        const to = key === 'e' ? (s.up ? 1 : 0) : s.down ? -1 : 0
+        if (to) {
+          steps.floor += to
+          live.current.onWalkFloor(steps.floor)
+          stairsHint()
+          lookAhead()
+        }
+      } else if (/^(w|a|s|d|shift|arrow.*)$/.test(key)) {
+        e.preventDefault()
+        steps.last = steps.keys.size ? steps.last : performance.now()
+        steps.keys.add(key)
+      }
+    }
+    const onBlur = () => steps?.keys.clear()
+
+    ctx.current = { renderer, scene, camera, controls, scenery, house, marks, ghost, sides: [], wallPieces: [], cutaway: false, invalidate, cut, plotAt: () => null, moveGhost: () => {}, setWalk }
     // The controls apply a wheel zoom inside their own event handler, so the frame loop does not
     // see that change: draw a frame on each change that the controls report.
-    controls.addEventListener('change', invalidate)
+    const onCamera = () => {
+      cut()
+      invalidate()
+    }
+    controls.addEventListener('change', onCamera)
 
     const resize = () => {
       const r = el.getBoundingClientRect()
@@ -431,8 +315,9 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
 
     let raf = 0
     const tick = () => {
+      walkFrame()
       // update() is true while the camera moves (also while it slows down after a drag).
-      if (controls.update() || dirty) {
+      if ((!steps && controls.update()) || dirty) {
         dirty = false
         renderer.render(scene, camera)
       }
@@ -450,12 +335,14 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     /** The plot position under the pointer, on the floor surface of a storey. */
     const plotAt = (e: At, storey: number): { x: number; y: number } | null => {
       aim(e)
-      const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -(storey * STOREY + 0.2)), new THREE.Vector3())
+      const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -(storey * STOREY + SLAB)), new THREE.Vector3())
       return hit ? { x: hit.x, y: hit.z } : null
     }
-    const itemAt = (e: At): string | undefined => {
+    /** What is under the pointer. Walls that are cut away do not count. */
+    const itemAt = (e: At): { id: string; door?: { roomId: string; index: number } } | null => {
       aim(e)
-      return raycaster.intersectObjects(house.children, true).find((h) => h.object.userData.id)?.object.userData.id as string | undefined
+      const hit = raycaster.intersectObjects(house.children, true).find((h) => h.object.userData.id && shown(h.object))
+      return hit ? { id: hit.object.userData.id as string, door: hit.object.userData.door as { roomId: string; index: number } | undefined } : null
     }
 
     // The preview of the item in the hand: it follows the pointer, green where the game permits the item and red where it does not.
@@ -478,10 +365,9 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       const y = Math.round(spot.y - size.h / 2)
       hover = { x, y }
       // A little above the floor: at the same height, the floor hides the colour of the preview.
-      const base = floor * STOREY + 0.26
-      if (placing.kind === 'room') ghost.position.set(x, base, y)
+      if (placing.kind === 'room') ghost.position.set(x, floor * STOREY + 0.02, y)
       else {
-        ghost.position.set(x + size.w / 2, base, y + size.h / 2)
+        ghost.position.set(x + size.w / 2, floor * STOREY + SLAB + 0.03, y + size.h / 2)
         const shape = ghost.userData.shape as THREE.Object3D | undefined
         if (shape && ghost.userData.wall) {
           // A wall piece turns its back to the nearest wall of the room.
@@ -491,7 +377,7 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       }
       const key = `${floor}|${x}|${y}|${placing.rot}|${placing.kind === 'room' ? placing.type : placing.name}`
       if (!checked || checked.plan !== plan || checked.key !== key) checked = { plan, key, ok: canPlace(plan, placing, floor, x, y, sizeOf) }
-      for (const m of (ghost.userData.tint as THREE.MeshBasicMaterial[] | undefined) ?? []) m.color.setHex(checked.ok ? 0x5ad06a : 0xe05a4a)
+      for (const m of (ghost.userData.tint as THREE.MeshBasicMaterial[] | undefined) ?? []) m.color.setHex(checked.ok ? 0xb9ef9a : 0xf0604c)
       ghost.visible = true
       invalidate()
     }
@@ -501,13 +387,19 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     // A click (not a drag) selects an item, or puts down the item in the hand.
     // A drag that starts on a selected item moves the selection. Other drags turn the camera.
     let down: { x: number; y: number } | null = null
+    let looking: { x: number; y: number } | null = null
     let drag: { ids: string[]; storey: number; start: { x: number; y: number }; dx: number; dy: number; moved: boolean } | null = null
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.target !== renderer.domElement) return
+      if (steps) {
+        looking = { x: e.clientX, y: e.clientY }
+        el.style.cursor = 'grabbing'
+        return
+      }
       down = { x: e.clientX, y: e.clientY }
       const { placing, selection, plan } = live.current
       if (placing) return
-      const id = itemAt(e)
+      const id = itemAt(e)?.id
       if (!id || !selection.has(id)) return
       const storey = plan.rooms.find((r) => r.id === id)?.floor ?? plan.pieces.find((q) => q.id === id)?.floor ?? 0
       const start = plotAt(e, storey)
@@ -518,6 +410,14 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       el.style.cursor = 'grabbing'
     }
     const onMove = (e: PointerEvent) => {
+      if (steps) {
+        if (!looking) return
+        steps.yaw += (e.clientX - looking.x) * 0.0042
+        steps.pitch = Math.max(-1.3, Math.min(1.3, steps.pitch + (e.clientY - looking.y) * 0.0036))
+        looking = { x: e.clientX, y: e.clientY }
+        lookAhead()
+        return
+      }
       if (drag) {
         const at = plotAt(e, drag.storey)
         if (!at) return
@@ -535,12 +435,17 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       moveGhost()
     }
     const onUp = (e: PointerEvent) => {
+      if (looking) {
+        looking = null
+        el.style.cursor = 'grab'
+        return
+      }
       const was = down
       down = null
       if (drag) {
         const d = drag
         drag = null
-        controls.enabled = true
+        controls.enabled = !steps
         el.style.cursor = ''
         live.current.onDragEnd(d.moved)
         if (d.moved) return
@@ -549,28 +454,46 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       if (live.current.placing) {
         pointerAt = { clientX: e.clientX, clientY: e.clientY }
         moveGhost()
-        if (hover) live.current.onPlace(hover.x, hover.y)
+        if (hover) live.current.onPlace(hover.x, hover.y, e.shiftKey)
         return
       }
-      live.current.onSelect(itemAt(e) ?? null)
+      const hit = itemAt(e)
+      if (hit?.door) live.current.onDoor(hit.door.roomId, hit.door.index, e.clientX, e.clientY)
+      else live.current.onSelect(hit?.id ?? null)
     }
     const onLeave = () => {
       pointerAt = null
       moveGhost()
     }
+    const onWheel = (e: WheelEvent) => {
+      const { placing, wheelTurns } = live.current
+      if (!placing || !wheelTurns || e.altKey) return
+      // This listener is on the wrapper, in the capture phase: the camera controls do not get the event.
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.deltaY) live.current.onTurnPlacing(e.deltaY > 0 ? 1 : -1)
+    }
     el.addEventListener('pointerdown', onDown, true)
+    el.addEventListener('wheel', onWheel, { capture: true, passive: false })
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('keyup', onKey)
+    window.addEventListener('blur', onBlur)
     renderer.domElement.addEventListener('pointerleave', onLeave)
 
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
-      controls.removeEventListener('change', invalidate)
+      controls.removeEventListener('change', onCamera)
       controls.dispose()
       el.removeEventListener('pointerdown', onDown, true)
+      el.removeEventListener('wheel', onWheel, true)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKey)
+      window.removeEventListener('blur', onBlur)
       renderer.domElement.removeEventListener('pointerleave', onLeave)
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh) {
@@ -578,26 +501,27 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
           ;(Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose())
         }
       })
+      scenery.dispose()
       renderer.dispose()
       el.removeChild(renderer.domElement)
       ctx.current = null
     }
   }, [])
 
-  // Sky and ground follow the theme colours (CSS variables --sky and --ground-3d).
+  useEffect(() => {
+    ctx.current?.scenery.setDaylight(daylight)
+    ctx.current?.invalidate()
+  }, [daylight])
+
   useEffect(() => {
     const c = ctx.current
     if (!c) return
-    const css = getComputedStyle(document.documentElement)
-    const sky = new THREE.Color(css.getPropertyValue('--sky').trim() || '#1d2230')
-    c.scene.background = sky
-    if (c.scene.fog) (c.scene.fog as THREE.Fog).color = sky
-    const ground = c.scene.getObjectByName('ground') as THREE.Mesh | undefined
-    if (ground) (ground.material as THREE.MeshStandardMaterial).color = new THREE.Color(css.getPropertyValue('--ground-3d').trim() || '#4f7a3a')
-    c.invalidate()
-  }, [theme])
+    c.setWalk(walk)
+    wrap.current!.style.cursor = walk ? 'grab' : ''
+  }, [walk])
 
   const isPlacing = placing !== null
+  const style = plan.style
 
   // Rebuild the house when the plan changes.
   useEffect(() => {
@@ -609,129 +533,96 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     })
     house.clear()
     const mats: THREE.Material[] = []
-    const mat = (color: number, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => {
-      const m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra })
-      mats.push(m)
-      return m
-    }
     // Furniture has many small parts: parts with the same colour share one material.
     const shared = new Map<string, THREE.Material>()
-    const pieceMat = (color: number, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => {
+    const pieceMat: MatFn = (color, extra = {}) => {
       const key = `${color}|${JSON.stringify(extra)}`
       let m = shared.get(key)
-      if (!m) shared.set(key, (m = mat(color, extra)))
+      if (!m) {
+        shared.set(key, (m = drawnMaterial(color, extra)))
+        mats.push(m)
+      }
       return m
     }
-    const wallMat = mat(0xd8cdb8)
-    const trimMat = mat(0x6e5a44)
-    const roofMat = mat(0x8a4b3a, { side: THREE.DoubleSide, flatShading: true })
-    const glass = mat(0x9fd0ff, { transparent: true, opacity: 0.35 })
+    const hm = houseMaterials(houseStyle(style), daylight !== 'day')
     // Game models have their colours in the vertices.
-    const modelMat = mat(0xffffff, { vertexColors: true, side: THREE.DoubleSide, roughness: 0.95 })
-    const modelClearMat = mat(0xffffff, { vertexColors: true, side: THREE.DoubleSide, roughness: 0.95, transparent: true, depthWrite: false })
+    const modelMat = modelMaterial()
+    const modelClearMat = modelMaterial({ transparent: true, depthWrite: false })
+    mats.push(modelMat, modelClearMat)
     const wanted = new Set<number>()
     // With an item in the hand, the floors above and the roofs are hidden: you must see into the rooms.
-    const maxFloor = allFloors && !isPlacing ? 2 : floor
+    const maxFloor = walk || (allFloors && !isPlacing) ? 2 : floor
+    const showRoofs = walk || (roofs && !isPlacing)
+    const rooms = plan.rooms.filter((r) => r.floor <= maxFloor)
+    const byId = new Map(plan.rooms.map((r) => [r.id, r]))
 
-    for (const r of plan.rooms) {
-      if (r.floor > maxFloor) continue
-      const base = r.floor * STOREY
-      const shape = new THREE.Shape(roomOutline(r).map(([x, y]) => new THREE.Vector2(x, y)))
-      const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false })
-      geo.rotateX(Math.PI / 2)
-      const slab = new THREE.Mesh(geo, mat(0xffffff, { map: floorTexture(r.floorStyle, FLOOR_COLOURS[r.floorStyle] ?? 0x8a6440) }))
-      slab.position.y = base + 0.2
-      slab.receiveShadow = true
-      slab.castShadow = true
-      slab.userData.id = r.id
-      house.add(slab)
-      const walls = new THREE.Group()
-      addWalls(walls, r, base + 0.2, wallMat, glass, trimMat)
-      walls.children.forEach((w) => {
-        w.castShadow = true
-        w.receiveShadow = true
-      })
-      house.add(walls)
-      if (r.stairs) {
-        const t = ROOM_BY_ID[r.type]
-        const W = r.rot % 180 ? t.h : t.w
-        const H = r.rot % 180 ? t.w : t.h
-        const sm = mat(0x7a6a58)
-        for (let s = 0; s < 6; s++) {
-          const step = new THREE.Mesh(new THREE.BoxGeometry(2, (STOREY / 6) * (s + 1), 0.5), sm)
-          step.position.set(r.x + W / 2, base + 0.2 + ((STOREY / 6) * (s + 1)) / 2, r.y + H / 2 - 1.5 + s * 0.5)
-          step.castShadow = true
-          step.userData.id = r.id
-          house.add(step)
-        }
+    const floors = new Map<string, THREE.Material>()
+    for (const r of rooms) {
+      let m = floors.get(r.floorStyle)
+      if (!m) {
+        floors.set(r.floorStyle, (m = new THREE.MeshStandardMaterial({ map: floorTexture(r.floorStyle), roughness: 0.82 })))
+        mats.push(m)
+      }
+      house.add(buildSlab(r, plan.rooms, m), buildBeams(r, plan.rooms, hm))
+      if (r.stairs && r.floor < 2) house.add(buildStairs(r, hm))
+      // Below a roof you must not see the sky.
+      if (walk && !rooms.some((o) => o.floor === r.floor + 1 && o.x === r.x && o.y === r.y && o.type === r.type && o.rot === r.rot)) {
+        const geo = new THREE.ShapeGeometry(new THREE.Shape(roomOutline(r).map(([x, y]) => new THREE.Vector2(x, y)))).rotateX(Math.PI / 2)
+        const lid = new THREE.Mesh(geo, hm.ceiling)
+        lid.position.y = r.floor * STOREY + STOREY - 0.01
+        house.add(lid)
       }
     }
 
+    c.wallPieces = []
+    const wallTiles = new Set<string>()
+    const lights: THREE.Vector3[] = []
+    const chimneys: [number, number][] = []
     for (const p of plan.pieces) {
       if (p.floor > maxFloor) continue
       const fp = sizeOf(p.name)
       const rect = pieceRect(p, sizeOf)
       const info = byCategory(p.name)
-      const look = applyMeasured(furnitureLook(p.name, info.category, info.subcategory, fp.overlay, fp.wall), looks?.[p.name])
-      const modelId = models?.[p.name]
-      const model = modelId === undefined ? undefined : modelGeometry(modelId)
+      const side = fp.wall && !fp.overlay ? wallSide(byId.get(p.roomId ?? ''), rect, p.rot) : null
+      if (side) for (let x = 0; x < rect.w; x++) for (let y = 0; y < rect.h; y++) wallTiles.add(`${p.floor}|${rect.x + x}|${rect.y + y}`)
+      const { group: g, wanted: id, flat, fromGame, glows } = buildPiece({ name: p.name, fp, info, looks, models, mat: pieceMat, modelMat, modelClearMat, onWall: side })
       // Not loaded yet: the drawn shape shows until the model is ready.
-      if (modelId !== undefined && model === undefined) wanted.add(modelId)
-      const wallPiece = fp.wall && !fp.overlay
-      const side = wallPiece ? wallSide(plan.rooms.find((r) => r.id === p.roomId), rect, p.rot) : null
-      let g: THREE.Group
-      if (model) {
-        g = new THREE.Group()
-        const mesh = new THREE.Mesh(model.geometry, model.alpha ? modelClearMat : modelMat)
-        if (side) {
-          // A game wall piece hangs on the west side of its tile. Turn that side to the back of
-          // the group (the wall), and move the piece out of the wall, which is thick here.
-          mesh.rotation.y = -Math.PI / 2
-          mesh.position.z = WALL_T / 2 + 0.01
-        }
-        g.add(mesh)
-      } else {
-        const drawn = side ? buildFurniture(look, side.along, side.across, pieceMat) : buildFurniture(look, fp.w, fp.h, pieceMat)
-        if (look.box) fitToBox(drawn, look.box, !side)
-        g = new THREE.Group()
-        g.add(drawn)
-      }
+      if (id !== undefined) wanted.add(id)
       g.rotation.y = side ? side.angle : (-p.rot * Math.PI) / 180
       // Indoor pieces stand on the floor slab of their room. Garden pieces stand on the ground.
       const outdoors = !p.roomId && p.floor === 0
       // A flat game model (a rug) is a little above the floor, so the two do not flicker.
-      g.position.set(rect.x + rect.w / 2, (outdoors ? 0.012 : p.floor * STOREY + 0.2) + (model && fp.overlay ? 0.01 : 0), rect.y + rect.h / 2)
+      g.position.set(rect.x + rect.w / 2, (outdoors ? 0.02 : p.floor * STOREY + SLAB) + (fromGame && fp.overlay ? 0.01 : 0), rect.y + rect.h / 2)
       g.traverse((o) => {
         o.userData.id = p.id
         if (!(o instanceof THREE.Mesh)) return
-        o.castShadow = !fp.overlay || look.kind === 'cobble'
+        o.castShadow = !flat
         o.receiveShadow = true
       })
+      if (side && p.roomId) c.wallPieces.push({ g, id: p.id, nx: -Math.sin(side.angle), nz: -Math.cos(side.angle) })
+      if (glows) lights.push(new THREE.Vector3(g.position.x, g.position.y + (side ? 1.7 : 1.2), g.position.z))
+      if (info.subcategory === 'Fireplaces') chimneys.push([rect.x + rect.w / 2, rect.y + rect.h / 2])
       house.add(g)
     }
-    // Roofs: on each room that has no room on the floor above it.
-    if (roofs && !isPlacing) {
-      for (const r of plan.rooms) {
-        if (r.floor > maxFloor) continue
-        const rect = roomRect(r)
-        if (plan.rooms.some((o) => o.floor === r.floor + 1 && o.floor <= maxFloor && overlaps(roomRect(o), rect))) continue
-        const top = r.floor * STOREY + 0.2 + WALL_H
-        let roof: THREE.Mesh
-        if (ROOM_BY_ID[r.type].shape === 'rect') {
-          roof = new THREE.Mesh(hipRoof(rect.w + 0.7, rect.h + 0.7, Math.min(rect.w, rect.h) * 0.32), roofMat)
-          roof.position.set(rect.x + rect.w / 2, top, rect.y + rect.h / 2)
-        } else {
-          const flat = new THREE.ExtrudeGeometry(new THREE.Shape(roomOutline(r).map(([x, y]) => new THREE.Vector2(x, y))), { depth: 0.25, bevelEnabled: false })
-          flat.rotateX(Math.PI / 2)
-          roof = new THREE.Mesh(flat, roofMat)
-          roof.position.y = top + 0.25
-        }
-        roof.castShadow = true
-        roof.receiveShadow = true
-        roof.userData.id = r.id
-        house.add(roof)
+
+    const { group: wallGroup, sides } = buildWalls({ rooms, mats: hm, mode: walk ? 'up' : walls, buildMode: !walk, wallTiles })
+    house.add(wallGroup)
+    c.sides = walls === 'down' && !walk ? [] : sides
+    c.cutaway = walls === 'cut' && !walk && !showRoofs
+    if (showRoofs) for (let f = 0; f <= maxFloor; f++) house.add(buildRoof(f, rooms, hm, chimneys))
+
+    // Real light from lamps and fires when it is dark. A few only: each one costs time on each frame.
+    if (daylight !== 'day') {
+      const spread: THREE.Vector3[] = []
+      for (const l of lights) if (spread.length < 12 && spread.every((o) => o.distanceTo(l) > 3)) spread.push(l)
+      for (const at of spread) {
+        const l = new THREE.PointLight(0xffb468, daylight === 'night' ? 26 : 12, 11, 1.7)
+        l.position.copy(at)
+        house.add(l)
       }
     }
+
+    c.cut()
     c.renderer.shadowMap.needsUpdate = true
     c.invalidate()
     setBuilt((n) => n + 1)
@@ -740,8 +631,9 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     return () => {
       live = false
       mats.forEach((m) => m.dispose())
+      hm.dispose()
     }
-  }, [plan, floor, allFloors, sizeOf, byCategory, roofs, models, modelsReady, looks, isPlacing])
+  }, [plan.rooms, plan.pieces, style, floor, allFloors, sizeOf, byCategory, roofs, walls, daylight, walk, models, modelsReady, looks, isPlacing])
 
   // The preview of the item in the hand (a room or a piece from the catalog).
   useEffect(() => {
@@ -753,32 +645,42 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
     ghost.clear()
     ghost.userData = {}
     if (placing) {
-      const tint = [0.45, 0.16].map((opacity) => new THREE.MeshBasicMaterial({ color: 0x5ad06a, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }))
+      const tint = [0.5, 0.42].map((opacity) => new THREE.MeshBasicMaterial({ color: 0xb9ef9a, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }))
       mats.push(...tint)
       ghost.userData.tint = tint
       if (placing.kind === 'room') {
-        // The floor of the room and a faint block as high as its walls.
-        const outline = new THREE.Shape(roomOutline({ type: placing.type, rot: placing.rot, x: 0, y: 0 }).map(([x, y]) => new THREE.Vector2(x, y)))
-        const flat = new THREE.ShapeGeometry(outline).rotateX(Math.PI / 2)
-        const block = new THREE.ExtrudeGeometry(outline, { depth: WALL_H, bevelEnabled: false }).rotateX(Math.PI / 2)
-        own.push(flat, block)
-        const walls = new THREE.Mesh(block, tint[1])
-        walls.position.y = WALL_H
-        ghost.add(new THREE.Mesh(flat, tint[0]), walls)
+        // The room as it will be: its floor and its walls, clear and in one colour.
+        const room: PlacedRoom = { id: '', type: placing.type, rot: placing.rot, x: 0, y: 0, floor: 0, stairs: false, floorStyle: 'wood' }
+        const flat = new THREE.ShapeGeometry(new THREE.Shape(roomOutline(room).map(([x, y]) => new THREE.Vector2(x, y)))).rotateX(Math.PI / 2)
+        own.push(flat)
+        const plate = new THREE.Mesh(flat, tint[0])
+        plate.position.y = SLAB + 0.04
+        const clear = new Proxy({} as HouseMaterials, { get: () => tint[1] })
+        const { group } = buildWalls({ rooms: [room], mats: clear, mode: 'up', buildMode: false, wallTiles: new Set() })
+        group.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return
+          o.castShadow = o.receiveShadow = false
+          own.push(o.geometry)
+        })
+        ghost.add(plate, group)
+        if (placing.stairs) {
+          const [cx, cy] = roomCentre(room)
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, WALL_H, 20, 1, true), tint[1])
+          post.position.set(cx, SLAB + WALL_H / 2, cy)
+          own.push(post.geometry)
+          ghost.add(post)
+        }
       } else {
         const fp = sizeOf(placing.name)
-        const info = byCategory(placing.name)
-        const look = applyMeasured(furnitureLook(placing.name, info.category, info.subcategory, fp.overlay, fp.wall), looks?.[placing.name])
         const wallPiece = fp.wall && !fp.overlay
         const clear: MatFn = (color, extra) => {
-          const m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra, transparent: true, opacity: 0.6 })
+          const m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra, transparent: true, opacity: 0.72 })
           mats.push(m)
           return m
         }
-        const drawn = wallPiece ? buildFurniture(look, Math.max(fp.w, fp.h), 1, clear) : buildFurniture(look, fp.w, fp.h, clear)
-        if (look.box) fitToBox(drawn, look.box, !wallPiece)
-        const shape = new THREE.Group()
-        shape.add(drawn)
+        const model = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+        mats.push(model)
+        const { group: shape } = buildPiece({ name: placing.name, fp, info: byCategory(placing.name), looks, models, mat: clear, modelMat: model, modelClearMat: model, onWall: wallPiece ? { along: Math.max(fp.w, fp.h), across: 1 } : null })
         shape.rotation.y = (-placing.rot * Math.PI) / 180
         const size = pieceSize(fp, placing.rot)
         const tile = new THREE.Mesh(new THREE.PlaneGeometry(size.w, size.h), tint[0])
@@ -796,7 +698,7 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       mats.forEach((m) => m.dispose())
       own.forEach((g) => g.dispose())
     }
-  }, [placing, sizeOf, byCategory, looks])
+  }, [placing, sizeOf, byCategory, looks, models])
 
   // The plan or the floor changed: check the preview position again.
   useEffect(() => {
@@ -825,10 +727,13 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
       })
       for (const box of boxes.values()) marks.add(new THREE.Box3Helper(box.expandByScalar(0.05), 0xffd24a))
     }
+    // A wall piece that is selected shows, also when its wall is cut away.
+    c.cut()
     c.invalidate()
   }, [selection, built])
 
   return (
+    <>
     <div
       ref={wrap}
       className="view3d"
@@ -847,5 +752,7 @@ export default function View3D({ theme, plan, floor, allFloors, sizeOf, selectio
         onDrop(data, at.x, at.y)
       }}
     />
+    {walk && nearStairs && <div className="walk-hint">{nearStairs}</div>}
+    </>
   )
 }

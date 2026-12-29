@@ -8,7 +8,7 @@ export interface Camera {
   s: number
 }
 
-export type Placing = { kind: 'room'; type: string; rot: Rotation } | { kind: 'piece'; name: string; rot: Rotation } | null
+export type Placing = { kind: 'room'; type: string; rot: Rotation; /** Make stairs in the new room. */ stairs?: boolean } | { kind: 'piece'; name: string; rot: Rotation } | null
 
 export const DRAG_TYPE = 'application/x-poh-item'
 

@@ -44,7 +44,11 @@ const NAME_RULES: Rule[] = [
   [/altar/i, 2, 2],
   [/pet house|bathysphere|prawnbroker/i, 2, 2],
   [/table/i, 2, 2],
+  [/large peppermint rug/i, 3, 3],
+  [/small peppermint rug/i, 2, 2],
   [/rug/i, 3, 2],
+  [/footprints|hoof prints/i, 2, 2],
+  [/giant christmas present/i, 2, 2],
 ]
 
 const SUBCATEGORY_SIZE: Record<string, [number, number]> = {

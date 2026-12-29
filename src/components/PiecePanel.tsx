@@ -4,6 +4,7 @@ import { PICTURE_WIDTH, wikiImage, wikiThumb, wikiUrl, type Furniture, type Pict
 import { pieceSize } from '../lib/pieces'
 import { formatGp, pieceCost, roomName, type Piece, type PlacedRoom } from '../lib/plan'
 import CommitInput from './CommitInput'
+import Icon from './Icon'
 
 interface Props {
   piece: Piece
@@ -15,6 +16,9 @@ interface Props {
   prices: Record<string, number>
   level: number
   sameCount: number
+  /** How many of this piece the player has built already. */
+  owned: number
+  onOwned: (n: number) => void
   onRotate: () => void
   onDelete: () => void
   onDuplicate: () => void
@@ -28,7 +32,7 @@ const SOURCE_TEXT: Record<Footprint['source'], string> = {
   custom: 'Your size. It is used for each piece with this name.',
 }
 
-export default function PiecePanel({ piece, room, furniture, picture, footprint, prices, level, sameCount, onRotate, onDelete, onDuplicate, onSelectRoom, onSetSize }: Props) {
+export default function PiecePanel({ piece, room, furniture, picture, footprint, prices, level, sameCount, owned, onOwned, onRotate, onDelete, onDuplicate, onSelectRoom, onSetSize }: Props) {
   const { w, h } = pieceSize(footprint, piece.rot)
   const cost = furniture ? pieceCost(furniture, prices) : null
   const clamp = (v: number) => Math.max(1, Math.min(16, Math.round(v) || 1))
@@ -79,14 +83,30 @@ export default function PiecePanel({ piece, room, furniture, picture, footprint,
       </div>
       <div className="btn-row">
         <button onClick={onRotate} title="Turn (R)">
-          ⟳ Turn
+          <Icon name="turn" size={14} /> Turn
         </button>
         <button onClick={onDuplicate} title="Duplicate (Ctrl+D)">
-          ⧉ Duplicate
+          <Icon name="copy" size={14} /> Duplicate
         </button>
         <button className="danger" onClick={onDelete} title="Delete (Del)">
-          🗑 Delete
+          <Icon name="trash" size={14} /> Delete
         </button>
+      </div>
+      <div className="own-row">
+        <span>
+          I have built
+          <span className="hint block">Built pieces come off the shopping list.</span>
+        </span>
+        <span className="stepper">
+          <button onClick={() => onOwned(owned - 1)} disabled={!owned} aria-label="One less built">
+            −
+          </button>
+          <CommitInput type="number" min={0} max={999} value={owned} aria-label={`${piece.name} that I have built`} onCommit={(v) => onOwned(Number(v))} />
+          <button onClick={() => onOwned(owned + 1)} aria-label="One more built">
+            +
+          </button>
+          <span className="muted">/ {sameCount}</span>
+        </span>
       </div>
       {furniture && furniture.materials.length > 0 && (
         <>

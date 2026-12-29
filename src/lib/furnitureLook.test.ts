@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { estimateFootprint } from '../data/sizes'
 import type { FurnitureFile } from '../data/wiki'
 import furnJson from '../../public/data/furniture.json'
+import sizesJson from '../../public/data/sizes.json'
 import looksJson from '../../public/data/looks.json'
 import { applyMeasured, furnitureLook, shade, type Kind, type MeasuredRow } from './furnitureLook'
 
@@ -60,13 +61,22 @@ describe('furnitureLook', () => {
     expect(look('Tall box hedge (4-tile)', 'Garden', 'Garden Structures').tall).toBe(true)
   })
 
-  it('gives a real shape (not a plain box) to nearly all wiki furniture', () => {
-    const rows = (furnJson as unknown as FurnitureFile).items
+  // The wiki gets new pieces at any time, and the daily deploy runs this test. So it checks the pieces
+  // with a known size, and the pieces that the planner has a special shape for. A new piece starts as a box.
+  it('gives a real shape (not a plain box) to all known furniture', () => {
+    const rows = (furnJson as unknown as FurnitureFile).items.filter(([n]) => n in sizesJson.sizes)
+    expect(rows.length).toBeGreaterThan(690)
     const plain = rows.filter(([name, category, subcategory]) => {
       const fp = estimateFootprint({ name, category, subcategory })
       return furnitureLook(name, category, subcategory, fp.overlay, fp.wall).kind === 'box'
     })
     expect(plain.map((r) => r[0])).toEqual([])
+  })
+
+  it('has shapes for the Christmas pieces', () => {
+    const kind = (n: string, sub = 'Miscellaneous') => furnitureLook(n, 'Decor', sub, false, false).kind
+    expect(['Snowman (1)', 'Candy cane post', 'Peppermint lollypop post', "Santa's lodge sign", 'Giant christmas present', 'Snowy fir tree'].map((n) => kind(n))).toEqual(['snowman', 'candycane', 'lollipop', 'lodgesign', 'gift', 'fir'])
+    expect(furnitureLook('Snowman (3)', 'Decor', 'Miscellaneous', false, false).variant).toBe(3)
   })
 
   it('gives the game shape to dressers, the lamp post and the bathysphere', () => {

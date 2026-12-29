@@ -1,5 +1,6 @@
 import { ROOM_BY_ID } from '../data/rooms'
 import { adjoins, roomName, roomRect, type Issue, type PlacedRoom, type Plan, type Rotation, type WallKind } from './plan'
+import { shapePoints } from './shapes'
 import { pieceRect, roomHasTile, type SizeOf } from './pieces'
 
 /** A point in unrotated room space -> plot position, for a room turned by rot. */
@@ -14,6 +15,15 @@ export function rotatePoint(u: number, v: number, tw: number, th: number, rot: R
     default:
       return [u, v]
   }
+}
+
+/** Plot-space outline of a room (clockwise, with y down). */
+export function roomOutline(r: Pick<PlacedRoom, 'type' | 'rot' | 'x' | 'y'>): [number, number][] {
+  const t = ROOM_BY_ID[r.type]
+  return shapePoints(t.shape, t.w, t.h).map(([u, v]) => {
+    const [x, y] = rotatePoint(u, v, t.w, t.h, r.rot)
+    return [r.x + x, r.y + y]
+  })
 }
 
 export interface WorldDoor {
@@ -41,7 +51,8 @@ export function roomDoors(room: PlacedRoom): WorldDoor[] {
   })
 }
 
-const same = (a: WorldDoor, b: WorldDoor) => a.o === b.o && a.x === b.x && a.y === b.y
+/** Do two door marks have the same place on the plot? */
+export const sameDoor = (a: WorldDoor, b: WorldDoor) => a.o === b.o && a.x === b.x && a.y === b.y
 
 /** Tiles on both sides of a door mark (2 tiles each side). */
 function doorSides(d: WorldDoor): [number, number][][] {
@@ -67,7 +78,7 @@ export function wallIssues(plan: Plan, sizeOf: SizeOf): Issue[] {
       const b = plan.rooms[j]
       if (a.floor !== b.floor || !adjoins(roomRect(a), roomRect(b))) continue
       const pairs: [WorldDoor, WorldDoor][] = []
-      for (const da of doors.get(a.id)!) for (const db of doors.get(b.id)!) if (same(da, db)) pairs.push([da, db])
+      for (const da of doors.get(a.id)!) for (const db of doors.get(b.id)!) if (sameDoor(da, db)) pairs.push([da, db])
       if (pairs.length === 0) {
         issues.push({ severity: 'warning', ids: [a.id, b.id], floor: a.floor, message: `${roomName(a)} and ${roomName(b)} touch, but their doorways do not line up. You cannot walk between them.` })
         continue
@@ -88,9 +99,9 @@ export function wallIssues(plan: Plan, sizeOf: SizeOf): Issue[] {
   for (const r of plan.rooms) {
     if (r.floor === 0) continue
     const others = plan.rooms.filter((o) => o.floor === r.floor && o.id !== r.id)
-    const outside = doors.get(r.id)!.filter((d) => d.kind === 'door' && !others.some((o) => doors.get(o.id)!.some((od) => same(od, d))))
+    const outside = doors.get(r.id)!.filter((d) => d.kind === 'door' && !others.some((o) => doors.get(o.id)!.some((od) => sameDoor(od, d))))
     if (outside.length > 0) {
-      issues.push({ severity: 'warning', ids: [r.id], floor: r.floor, message: `${roomName(r)}: ${outside.length} open doorway(s) lead outside on an upper floor. Right-click a red door mark to make it a wall or window.` })
+      issues.push({ severity: 'warning', ids: [r.id], floor: r.floor, message: `${roomName(r)}: ${outside.length} open doorway(s) lead outside on an upper floor. Click a red door mark to make it a wall or window.` })
     }
   }
 

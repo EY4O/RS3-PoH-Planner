@@ -33,3 +33,5 @@ plugin/
 
 # Local handoff notes for agents (keep out of the public repo)
 HANDOFF.md
+my-house/
+before-after/

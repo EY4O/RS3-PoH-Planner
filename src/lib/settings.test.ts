@@ -30,12 +30,21 @@ describe('loadSettings', () => {
     useStorage({ [KEY]: JSON.stringify({ theme: 'neon', pictures: false }) })
     const s = loadSettings()
     expect(s.theme).toBe(DEFAULT_SETTINGS.theme)
-    expect(s.pictures).toBe(false)
+    expect(s.pieceLook).toBe('initials')
   })
 
   it('falls back for values of the wrong type', () => {
-    useStorage({ [KEY]: JSON.stringify({ theme: 5, pictures: 'yes', labels: 0, costOpen: null }) })
+    useStorage({ [KEY]: JSON.stringify({ theme: 5, pieceLook: 'yes', labels: 0, costOpen: null, wheelTurns: 'no' }) })
     expect(loadSettings()).toEqual(DEFAULT_SETTINGS)
+  })
+
+  it('moves a player from the old default theme to the new one, one time only', () => {
+    useStorage({ [KEY]: JSON.stringify({ theme: 'hearth' }) })
+    expect(loadSettings().theme).toBe('runescape')
+    useStorage({ [KEY]: JSON.stringify({ theme: 'parchment' }) })
+    expect(loadSettings().theme).toBe('parchment')
+    saveSettings({ ...DEFAULT_SETTINGS, theme: 'hearth' })
+    expect(loadSettings().theme).toBe('hearth')
   })
 
   it('gives the defaults when the stored value is not an object', () => {
@@ -47,7 +56,7 @@ describe('loadSettings', () => {
 describe('saveSettings', () => {
   it('round trips', () => {
     useStorage()
-    const s: Settings = { theme: 'midnight', pictures: false, labels: false, costOpen: true }
+    const s: Settings = { theme: 'hearth', pieceLook: 'icons', labels: false, costOpen: true, wheelTurns: false }
     saveSettings(s)
     expect(loadSettings()).toEqual(s)
   })

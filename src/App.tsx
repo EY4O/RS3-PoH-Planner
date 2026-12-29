@@ -1,25 +1,31 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Canvas from './components/Canvas'
-import Catalog from './components/Catalog'
+import Catalog, { type CatalogTab } from './components/Catalog'
 import ContextMenu, { type MenuItem } from './components/ContextMenu'
-import CostDrawer, { type Scope } from './components/CostDrawer'
+import CostDrawer, { type DrawerTab, type Scope } from './components/CostDrawer'
 import HelpOverlay from './components/HelpOverlay'
 import { FloorPanel, SelectionPanel } from './components/OverviewPanel'
 import PiecePanel from './components/PiecePanel'
 import RoomPanel from './components/RoomPanel'
+import RoomPicker from './components/RoomPicker'
 import SettingsPanel from './components/SettingsPanel'
-import Toolbar from './components/Toolbar'
+import Toolbar, { type View3DOptions } from './components/Toolbar'
 import TopBar from './components/TopBar'
+import type { View3DHandle } from './components/View3D'
+import { houseStyle } from './data/houseStyles'
 import { FURNITURE_LIMITS, PLOT_SIZE, ROOM_BY_ID, ROOM_LIMITS, limitForLevel } from './data/rooms'
 import { wikiUrl } from './data/wiki'
 import { fitCamera, zoomCamera, type Camera, type Placing } from './lib/camera'
 import { useGameData } from './lib/data'
+import { isJoined } from './lib/doors'
+import { downloadBlob, fileBase } from './lib/download'
 import { fetchModelIndex, loadModelSwitch, saveModelSwitch, type ModelIndex } from './lib/gameModels'
-import { planIssues } from './lib/issues'
+import { canPlace, planIssues } from './lib/issues'
 import { addPieces, deleteSelection, duplicateSelection, moveSelection, placePiece, placeRoom, rotateSelection, scopePlan, setCount, turn } from './lib/ops'
 import { makeSizeOf, pieceRect, type SizeOf } from './lib/pieces'
-import { countsIn, roomName, roomRect, setRoomWall, shoppingList, type Issue, type PlacedRoom, type Plan, type WallKind } from './lib/plan'
-import { clearWikiCache, loadSettings, saveSettings, type Settings } from './lib/settings'
+import { addStairs, countsIn, formatGp, roomName, roomRect, setRoomWall, shoppingList, type Issue, type PlacedRoom, type Plan, type Rotation, type WallKind } from './lib/plan'
+import { planPicture } from './lib/picture'
+import { clearWikiCache, FLAT_THEMES, loadSettings, saveSettings, type Settings } from './lib/settings'
 import { useEvent } from './lib/useEvent'
 import { usePlanLibrary } from './state/usePlanLibrary'
 import './App.css'
@@ -36,12 +42,17 @@ export default function App() {
   const [showBelow, setShowBelow] = useState(true)
   const [selArr, setSelArr] = useState<string[]>([])
   const [placing, setPlacing] = useState<Placing>(null)
-  const [catalogTab, setCatalogTab] = useState<'rooms' | 'furniture'>('rooms')
+  const [catalogTab, setCatalogTab] = useState<CatalogTab>('rooms')
+  const [newStairs, setNewStairs] = useState(false)
   const [camera, setCamera] = useState<Camera | null>(null)
   const [canvasSize, setCanvasSize] = useState({ w: 800, h: 600 })
   const [mode, setMode] = useState<'2d' | '3d'>('2d')
-  const [allFloors3d, setAllFloors3d] = useState(true)
-  const [roofs3d, setRoofs3d] = useState(false)
+  const [view3d, setView3d] = useState<View3DOptions>({ allFloors: true, roofs: false, walls: 'cut', daylight: 'day' })
+  const changeView3d = useCallback((patch: Partial<View3DOptions>) => setView3d((v) => ({ ...v, ...patch })), [])
+  const view3dRef = useRef<View3DHandle>(null)
+  const [walk, setWalk] = useState(false)
+  /** The free doorway that has its menu open. */
+  const [picker, setPicker] = useState<{ roomId: string; index: number; x: number; y: number } | null>(null)
   // Game models: only on a PC that has the local-models folder (see lib/gameModels.ts).
   const [modelIndex, setModelIndex] = useState<ModelIndex | null>(null)
   const [gameModels, setGameModels] = useState(loadModelSwitch)
@@ -56,7 +67,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(() => settings.costOpen)
   const [drawerExpanded, setDrawerExpanded] = useState(false)
-  const [drawerTab, setDrawerTab] = useState<'cost' | 'issues'>('cost')
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('cost')
   const [scope, setScope] = useState<Scope>({ kind: 'house' })
   const [help, setHelp] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; items: (MenuItem | 'sep')[] } | null>(null)
@@ -73,6 +84,8 @@ export default function App() {
     setFloor(0)
     setCamera(null)
     setScope({ kind: 'house' })
+    setPicker(null)
+    setWalk(false)
   })
   const library = usePlanLibrary(setToast, onOpened)
   const { plan, planId, hist } = library
@@ -169,16 +182,23 @@ export default function App() {
     }
     return { kind: 'house' }
   }, [scopeKind, storedRoomId, selectedRoomId, floor, plan.rooms])
-  const scopedList = useMemo(() => (validScope.kind === 'house' ? list : shoppingList(scopePlan(calm, validScope), data.byName, data.prices)), [validScope, list, calm, data.byName, data.prices])
+  const scopedList = useMemo(() => (validScope.kind === 'house' ? list : shoppingList(scopePlan(calm, validScope), data.byName, data.prices, calm)), [validScope, list, calm, data.byName, data.prices])
   const scopeRoom = plan.rooms.find((r) => r.id === (selectedRoomId ?? (validScope.kind === 'room' ? validScope.id : null))) ?? null
 
   const oneRoomId = oneRoom?.id
-  const roomCost = useMemo(() => (oneRoomId ? shoppingList(scopePlan(calm, { kind: 'room', id: oneRoomId }), data.byName, data.prices).totalGold : 0), [oneRoomId, calm, data.byName, data.prices])
+  const roomCost = useMemo(() => (oneRoomId ? shoppingList(scopePlan(calm, { kind: 'room', id: oneRoomId }), data.byName, data.prices, calm).totalGold : 0), [oneRoomId, calm, data.byName, data.prices])
   const selectionCost = useMemo(() => {
     if (selection.size < 2) return 0
     const sub: Plan = { ...calm, rooms: calm.rooms.filter((r) => selection.has(r.id)), pieces: calm.pieces.filter((q) => selection.has(q.id) || (q.roomId && selection.has(q.roomId))) }
-    return shoppingList(sub, data.byName, data.prices).totalGold
+    return shoppingList(sub, data.byName, data.prices, calm).totalGold
   }, [calm, selection, data.byName, data.prices])
+
+  /** Count of each piece in the plan, as a text (see the `used` property of the catalog). */
+  const used = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const q of calm.pieces) m.set(q.name, (m.get(q.name) ?? 0) + 1)
+    return [...m].map(([name, n]) => `${n} ${name}`).sort().join('\n')
+  }, [calm.pieces])
 
   const roomLimit = limitForLevel(ROOM_LIMITS, plan.level)
   const furnLimit = limitForLevel(FURNITURE_LIMITS, plan.level)
@@ -233,6 +253,7 @@ export default function App() {
     setPlacing(null)
   })
 
+  const turnPlacing = useEvent((steps: number) => setPlacing((p) => p && { ...p, rot: ((((p.rot + steps * 90) % 360) + 360) % 360) as Rotation }))
   const rotate = useEvent(() => {
     if (placing) return setPlacing({ ...placing, rot: turn(placing.rot) })
     if (selection.size) apply((p) => rotateSelection(p, selection, sizeOf))
@@ -257,6 +278,12 @@ export default function App() {
   }
 
   const updateRoom = (id: string, patch: Partial<PlacedRoom>) => apply((p) => ({ ...p, rooms: p.rooms.map((r) => (r.id === id ? { ...r, ...patch } : r)) }))
+  const setStairs = (id: string, on: boolean) => {
+    if (!on) return updateRoom(id, { stairs: false })
+    const next = addStairs(plan, id)
+    apply(() => next)
+    if (next.rooms.length > plan.rooms.length) setToast('As in the game, the stairs also made the same room on the floor above.')
+  }
   const setWall = (roomId: string, index: number, kind: WallKind) => apply((p) => ({ ...p, rooms: p.rooms.map((r) => (r.id === roomId ? setRoomWall(r, index, kind) : r)) }))
 
   const addToRoom = (name: string, room: PlacedRoom | null) => {
@@ -266,20 +293,26 @@ export default function App() {
     if (res.full) setToast(`No free space for ${name}. It is in the corner: drag it to a free place.`)
   }
 
-  const place = (x: number, y: number) => {
+  const addRoom = (type: string, x: number, y: number, rot: Rotation, stairs: boolean) => {
+    const res = placeRoom(plan, type, floor, x, y, rot, sizeOf, stairs && floor < 2)
+    apply(() => res.plan)
+    setSelArr([res.id])
+    if (res.plan.rooms.length > roomLimit) setToast(`That is more rooms than level ${plan.level} allows (${roomLimit}).`)
+  }
+  const addPiece = (name: string, x: number, y: number, rot: Rotation) => {
+    const res = placePiece(plan, name, floor, x, y, rot, sizeOf)
+    apply(() => res.plan)
+    setSelArr([res.id])
+    if (res.plan.pieces.length > furnLimit) setToast(`That is more furniture than level ${plan.level} allows (${furnLimit}).`)
+  }
+
+  /** Put the item in the hand on the plot. With `more` (Shift), the hand keeps the item. */
+  const place = (x: number, y: number, more: boolean) => {
     if (!placing) return
-    if (placing.kind === 'room') {
-      const res = placeRoom(plan, placing.type, floor, x, y, placing.rot, sizeOf)
-      apply(() => res.plan)
-      setSelArr([res.id])
-      if (plan.rooms.length + 1 > roomLimit) setToast(`That is more rooms than level ${plan.level} allows (${roomLimit}).`)
-    } else {
-      const res = placePiece(plan, placing.name, floor, x, y, placing.rot, sizeOf)
-      apply(() => res.plan)
-      setSelArr([res.id])
-      if (plan.pieces.length + 1 > furnLimit) setToast(`That is more furniture than level ${plan.level} allows (${furnLimit}).`)
-    }
-    setPlacing(null)
+    if (placing.kind === 'room') addRoom(placing.type, x, y, placing.rot, !!placing.stairs)
+    else addPiece(placing.name, x, y, placing.rot)
+    if (more) setSelArr([])
+    else setPlacing(null)
   }
 
   const drop = (dataStr: string, fx: number, fy: number) => {
@@ -287,16 +320,13 @@ export default function App() {
     const value = rest.join(':')
     if (kind === 'room' && ROOM_BY_ID[value]) {
       const t = ROOM_BY_ID[value]
-      const res = placeRoom(plan, value, floor, Math.round(fx - t.w / 2), Math.round(fy - t.h / 2), 0, sizeOf)
-      apply(() => res.plan)
-      setSelArr([res.id])
+      addRoom(value, Math.round(fx - t.w / 2), Math.round(fy - t.h / 2), 0, newStairs)
     } else if (kind === 'piece') {
       const fp = sizeOf(value)
-      const res = placePiece(plan, value, floor, Math.round(fx - fp.w / 2), Math.round(fy - fp.h / 2), 0, sizeOf)
-      apply(() => res.plan)
-      setSelArr([res.id])
+      addPiece(value, Math.round(fx - fp.w / 2), Math.round(fy - fp.h / 2), 0)
     }
   }
+  const canPlaceAt = (x: number, y: number) => !placing || canPlace(plan, placing, floor, x, y, sizeOf)
 
   const onDragMove = (ids: string[], dx: number, dy: number) => {
     if (dragCancelled.current) return
@@ -330,7 +360,7 @@ export default function App() {
 
   // ---------- menus ----------
   const openFurnitureTab = () => {
-    setCatalogTab('furniture')
+    setCatalogTab((t) => (t === 'rooms' ? 'all' : t))
     setPanels((p) => ({ ...p, left: true }))
     setTimeout(() => document.querySelector<HTMLInputElement>('.catalog input[type=search]')?.focus(), 0)
   }
@@ -365,7 +395,7 @@ export default function App() {
     if (room) {
       items.push(
         'sep',
-        { label: 'Stairs up', checked: room.stairs, disabled: room.floor === 2, onClick: () => updateRoom(room.id, { stairs: !room.stairs }) },
+        { label: 'Stairs up', checked: room.stairs, disabled: room.floor === 2, onClick: () => setStairs(room.id, !room.stairs) },
         { label: 'Add furniture…', onClick: openFurnitureTab },
         { label: 'Select its furniture', disabled: !plan.pieces.some((q) => q.roomId === room.id), onClick: () => setSelArr(plan.pieces.filter((q) => q.roomId === room.id).map((q) => q.id)) },
       )
@@ -384,6 +414,11 @@ export default function App() {
   const doorMenu = useEvent((roomId: string, index: number, x: number, y: number) => {
     const room = plan.rooms.find((r) => r.id === roomId)
     if (!room) return
+    // A free doorway: its menu can also add a room there, as in the game.
+    if (!isJoined(plan, room, index)) {
+      setMenu(null)
+      return setPicker({ roomId, index, x, y })
+    }
     const kind = room.walls?.[index] ?? 'door'
     const opt = (k: WallKind, label: string): MenuItem => ({ label, checked: kind === k, onClick: () => setWall(roomId, index, k) })
     setMenu({ x, y, items: [opt('door', 'Doorway (open)'), opt('window', 'Window'), opt('wall', 'Wall (closed)')] })
@@ -392,8 +427,45 @@ export default function App() {
     hoverId.current = id
   }, [])
 
+  const closePicker = useCallback(() => setPicker(null), [])
+
+  // ---------- picture ----------
+  const onPhoto = useEvent(async () => {
+    const style = houseStyle(plan.style).name
+    const name = `${fileBase(plan.name)}-${mode === '3d' ? '3d' : ['ground', 'first', 'second'][floor]}.png`
+    try {
+      let blob: Blob | null = null
+      if (mode === '3d') blob = (await view3dRef.current?.photo()) ?? null
+      else {
+        const svg = document.querySelector<SVGSVGElement>('.canvas')
+        const rects = plan.rooms.map(roomRect).concat(floorPieces.map((q) => pieceRect(q, sizeOf)))
+        const x0 = Math.max(0, Math.min(PLOT_SIZE, ...rects.map((q) => q.x)) - 3)
+        const y0 = Math.max(0, Math.min(PLOT_SIZE, ...rects.map((q) => q.y)) - 3)
+        const box = rects.length ? { x: x0, y: y0, w: Math.min(PLOT_SIZE, Math.max(...rects.map((q) => q.x + q.w)) + 3) - x0, h: Math.min(PLOT_SIZE, Math.max(...rects.map((q) => q.y + q.h)) + 3) - y0 } : undefined
+        if (svg) blob = await planPicture(svg, plan.name || 'House', `${['Ground floor', 'First floor', 'Second floor'][floor]} · ${plan.rooms.length} rooms · ${plan.pieces.length} pieces · ${style} · level ${list.highestLevel} · ${formatGp(list.totalGold)} coins`, box)
+      }
+      if (!blob) throw new Error('no picture')
+      downloadBlob(name, blob)
+      setToast(`Picture saved: ${name}`)
+    } catch {
+      setToast('The picture could not be made in this browser.')
+    }
+  })
+  const changeMode = useCallback((m: '2d' | '3d') => {
+    setWalk(false)
+    setPicker(null)
+    setMode(m)
+  }, [])
+  const changeWalk = useCallback((on: boolean) => {
+    setWalk(on)
+    setPlacing(null)
+  }, [])
+  const stopWalk = useCallback(() => setWalk(false), [])
+
   // ---------- keyboard ----------
   const onKey = useEvent((e: KeyboardEvent) => {
+    // While the player walks, the 3D view uses the keys.
+    if (walk) return
     if (isTyping(e.target) && e.key !== 'Escape') return
     // A dialog is open: only Escape goes to the planner, so keys do not change the plan behind it.
     if ((help || settingsOpen) && e.key !== 'Escape') return
@@ -432,8 +504,13 @@ export default function App() {
       const id = hoverId.current
       if (id) duplicate(new Set([id]))
     } else if (k === 'f') setCamera(null)
+    else if (k === 'b') setCatalogTab('rooms')
+    else if (k === '/') {
+      e.preventDefault()
+      openFurnitureTab()
+    }
     else if (k === 'c') setDrawerOpen((o) => !o)
-    else if (k === '3') setMode((m) => (m === '2d' ? '3d' : '2d'))
+    else if (k === '3') changeMode(mode === '2d' ? '3d' : '2d')
     else if (e.key === '?') setHelp((h) => !h)
     else if (e.key === 'PageUp') changeFloor(floor + 1)
     else if (e.key === 'PageDown') changeFloor(floor - 1)
@@ -465,13 +542,27 @@ export default function App() {
   const zoomBy = useEvent((factor: number) => setCamera(zoomCamera(cam, factor)))
   const fitView = useCallback(() => setCamera(null), [])
   const onPickRoom = useEvent((type: string) => {
-    setPlacing(placing?.kind === 'room' && placing.type === type ? null : { kind: 'room', type, rot: 0 })
+    setPlacing(placing?.kind === 'room' && placing.type === type ? null : { kind: 'room', type, rot: 0, stairs: newStairs })
     setSelArr([])
   })
   const onPickPiece = useEvent((name: string) => {
     setPlacing(placing?.kind === 'piece' && placing.name === name ? null : { kind: 'piece', name, rot: 0 })
   })
   const onAddToRoom = useEvent((name: string) => oneRoom && addToRoom(name, oneRoom))
+  const onNewStairs = useCallback((on: boolean) => {
+    setNewStairs(on)
+    setPlacing((p) => (p?.kind === 'room' ? { ...p, stairs: on } : p))
+  }, [])
+  const onOwned = useEvent((name: string, n: number) =>
+    apply((p) => {
+      const owned = { ...p.owned }
+      const v = Math.max(0, Math.min(999, Math.floor(n) || 0))
+      if (v) owned[name] = v
+      else delete owned[name]
+      return { ...p, owned }
+    }),
+  )
+  const onHouseStyle = useEvent((style: string) => apply((p) => ({ ...p, style })))
   const onHave = useEvent((name: string, n: number) =>
     apply((p) => {
       const have = { ...p.have }
@@ -498,6 +589,8 @@ export default function App() {
       prices={data.prices}
       level={plan.level}
       sameCount={plan.pieces.filter((q) => q.name === onePiece.name).length}
+      owned={plan.owned[onePiece.name] ?? 0}
+      onOwned={(n) => onOwned(onePiece.name, n)}
       onRotate={rotate}
       onDelete={removeSelected}
       onDuplicate={duplicateSelected}
@@ -520,6 +613,7 @@ export default function App() {
       level={plan.level}
       cost={roomCost}
       onChange={(patch) => updateRoom(oneRoom.id, patch)}
+      onStairs={(on) => setStairs(oneRoom.id, on)}
       onSetWall={(index, kind) => setWall(oneRoom.id, index, kind)}
       onSetCount={(name, n) => {
         const res = setCount(plan, oneRoom, name, n, sizeOf)
@@ -549,6 +643,8 @@ export default function App() {
         centerOn([id])
       }}
       onTemplate={onNewPlan}
+      onHouseStyle={onHouseStyle}
+      onFloor={changeFloor}
     />
   )
 
@@ -594,13 +690,14 @@ export default function App() {
         level={plan.level}
         onFloor={changeFloor}
         mode={mode}
-        onMode={setMode}
+        onMode={changeMode}
         showBelow={showBelow}
         onShowBelow={setShowBelow}
-        allFloors={allFloors3d}
-        onAllFloors={setAllFloors3d}
-        roofs={roofs3d}
-        onRoofs={setRoofs3d}
+        view3d={view3d}
+        onView3d={changeView3d}
+        walk={walk}
+        onWalk={changeWalk}
+        onPhoto={onPhoto}
         gameModels={modelIndex ? gameModels : null}
         onGameModels={changeGameModels}
         zoomPct={zoomPct}
@@ -621,6 +718,11 @@ export default function App() {
             roomsFull={plan.rooms.length >= roomLimit}
             furnitureFull={plan.pieces.length >= furnLimit}
             targetRoom={oneRoom ? roomName(oneRoom) : null}
+            stairs={newStairs}
+            onStairs={onNewStairs}
+            sizeOf={sizeOf}
+            used={used}
+            owned={plan.owned}
             onPickRoom={onPickRoom}
             onPickPiece={onPickPiece}
             onAddToRoom={onAddToRoom}
@@ -638,7 +740,14 @@ export default function App() {
               bad={bad}
               warn={warn}
               placing={placing}
-              pictures={settings.pictures}
+              pieceLook={settings.pieceLook}
+              painted={!FLAT_THEMES.has(settings.theme)}
+              style={plan.style}
+              models={gameModels ? modelIndex : null}
+              byCategory={byCategory}
+              wheelTurns={settings.wheelTurns}
+              onTurnPlacing={turnPlacing}
+              canPlaceAt={canPlaceAt}
               labels={settings.labels}
               camera={cam}
               onCamera={setCamera}
@@ -655,18 +764,38 @@ export default function App() {
             />
           ) : (
             <Suspense fallback={<div className="view3d loading">Loading the 3D view…</div>}>
-              <View3D theme={settings.theme} plan={plan} floor={floor} allFloors={allFloors3d} sizeOf={sizeOf} selection={selection} roofs={roofs3d} models={gameModels ? modelIndex : null} byCategory={byCategory} placing={placing} onSelect={select3d} onPlace={place} onDrop={drop} onDragMove={onDragMove} onDragEnd={onDragEnd} />
+              <View3D
+                ref={view3dRef}
+                plan={plan}
+                floor={floor}
+                allFloors={view3d.allFloors}
+                sizeOf={sizeOf}
+                selection={selection}
+                roofs={view3d.roofs}
+                walls={view3d.walls}
+                daylight={view3d.daylight}
+                walk={walk}
+                onWalkEnd={stopWalk}
+                onWalkFloor={setFloor}
+                models={gameModels ? modelIndex : null}
+                byCategory={byCategory}
+                placing={placing}
+                wheelTurns={settings.wheelTurns}
+                onTurnPlacing={turnPlacing}
+                onDoor={doorMenu}
+                onSelect={select3d} onPlace={place} onDrop={drop} onDragMove={onDragMove} onDragEnd={onDragEnd} />
             </Suspense>
           )}
           {placing && (
             <div className="placing-bar">
-              Placing <b>{placing.kind === 'room' ? ROOM_BY_ID[placing.type].name : placing.name}</b> · click the plot · R turns · Esc stops{' '}
+              Placing <b>{placing.kind === 'room' ? ROOM_BY_ID[placing.type].name : placing.name}</b> · click the plot · {settings.wheelTurns ? 'wheel or R' : 'R'} turns · Shift + click places more{' '}
               <button className="link" onClick={stopPlacing}>
                 Stop
               </button>
             </div>
           )}
-          {mode === '3d' && !placing && <div className="placing-bar">Drag to orbit · right-drag to pan · wheel to zoom · click an item, then drag it to move it</div>}
+          {mode === '3d' && !placing && !walk && <div className="stage-hint">Drag to orbit · right-drag to pan · wheel to zoom · click a white doorway to add a room</div>}
+          {walk && <div className="stage-hint">W A S D to walk · drag to look · Shift to run · E / Q for stairs · Esc to stop</div>}
           {mode === '2d' && plan.rooms.length === 0 && !placing && <div className="stage-empty">Pick a room on the left, then click here to place it.</div>}
         </main>
 
@@ -695,9 +824,22 @@ export default function App() {
         issues={issues}
         onIssue={onIssue}
         onHave={onHave}
+        onOwned={onOwned}
         onToast={setToast}
       />
 
+      {picker && (
+        <RoomPicker
+          plan={plan}
+          {...picker}
+          onClose={closePicker}
+          onAdd={(type, at) => {
+            setPicker(null)
+            addRoom(type, at.x, at.y, at.rot, false)
+          }}
+          onKind={(kind) => setWall(picker.roomId, picker.index, kind)}
+        />
+      )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
       {help && <HelpOverlay onClose={closeHelp} />}
       {settingsOpen && (

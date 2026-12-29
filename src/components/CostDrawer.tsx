@@ -5,16 +5,18 @@ import { downloadFile, fileBase } from '../lib/download'
 import { stillNeed, toCsv } from '../lib/csv'
 import { countsIn, formatGp, pieceCost, roomName, shortGp, type Issue, type Plan, type ShoppingList } from '../lib/plan'
 import CommitInput from './CommitInput'
+import Icon from './Icon'
 
+export type DrawerTab = 'cost' | 'furniture' | 'issues'
 export type Scope = { kind: 'house' } | { kind: 'floor'; floor: number } | { kind: 'room'; id: string }
 
 interface Props {
   open: boolean
   expanded: boolean
-  tab: 'cost' | 'issues'
+  tab: DrawerTab
   onOpen: (open: boolean) => void
   onExpand: (v: boolean) => void
-  onTab: (t: 'cost' | 'issues') => void
+  onTab: (t: DrawerTab) => void
   scope: Scope
   onScope: (s: Scope) => void
   floor: number
@@ -30,6 +32,7 @@ interface Props {
   issues: Issue[]
   onIssue: (i: Issue) => void
   onHave: (name: string, n: number) => void
+  onOwned: (name: string, n: number) => void
   onToast: (s: string) => void
 }
 
@@ -63,11 +66,16 @@ export default memo(function CostDrawer(props: Props) {
     <section className={`drawer ${open ? 'open' : ''} ${expanded ? 'expanded' : ''}`} aria-label="Cost and issues">
       <header className="drawer-head">
         <button className="drawer-toggle" onClick={() => props.onOpen(!open)} aria-expanded={open} aria-label="Cost panel" title="Show or hide (C)">
-          {open ? '▾' : '▴'}
+          <span className={open ? '' : 'flip'}>
+            <Icon name="chevron" size={14} />
+          </span>
         </button>
         <div className="seg small">
           <button className={tab === 'cost' ? 'on' : ''} onClick={() => { props.onTab('cost'); props.onOpen(true) }}>
             Cost
+          </button>
+          <button className={tab === 'furniture' ? 'on' : ''} onClick={() => { props.onTab('furniture'); props.onOpen(true) }}>
+            Furniture
           </button>
           <button className={tab === 'issues' ? 'on' : ''} onClick={() => { props.onTab('issues'); props.onOpen(true) }}>
             Issues {issues.length > 0 && <span className={`badge ${errors ? 'bad' : 'warn'}`}>{issues.length}</span>}
@@ -76,7 +84,7 @@ export default memo(function CostDrawer(props: Props) {
         <div className="drawer-sum">
           <span className="gold">{formatGp(props.houseTotal)} gp</span>
           <span className="muted small">
-            house total · {list.roomCount} rooms · {list.furnitureCount} pieces
+            house total · {list.roomCount} {list.roomCount === 1 ? 'room' : 'rooms'} · {list.furnitureCount} {list.furnitureCount === 1 ? 'piece' : 'pieces'}
           </span>
         </div>
         {open && tab === 'cost' && (
@@ -118,6 +126,7 @@ export default memo(function CostDrawer(props: Props) {
           )}
         </div>
       )}
+      {open && tab === 'furniture' && <Storage {...props} />}
       {open && tab === 'cost' && (
         <div className="drawer-body">
           <div className="cards">
@@ -125,6 +134,7 @@ export default memo(function CostDrawer(props: Props) {
             <Card label="Still to buy" value={shortGp(left)} sub={haveGp ? `You have ${shortGp(haveGp)}` : 'Tick what you have'} />
             <Card label="Room coins" value={shortGp(list.roomCoins)} />
             <Card label="Floor styles" value={shortGp(list.floorStyleCoins)} />
+            {list.houseStyleCoins > 0 && <Card label="House style" value={shortGp(list.houseStyleCoins)} />}
             <Card label="GE materials" value={shortGp(list.materialGeTotal)} />
             {list.furnitureCoins > 0 && <Card label="Coins in recipes" value={shortGp(list.furnitureCoins)} />}
             {list.planCoins > 0 && <Card label="Plans (GE)" value={shortGp(list.planCoins)} />}
@@ -190,6 +200,65 @@ export default memo(function CostDrawer(props: Props) {
     </section>
   )
 })
+
+/** All furniture of the plan: how many are built already, and what the others cost. */
+function Storage({ plan, byName, prices, level, onOwned }: Props) {
+  const placed = new Map<string, number>()
+  for (const q of plan.pieces) placed.set(q.name, (placed.get(q.name) ?? 0) + 1)
+  const names = [...new Set([...placed.keys(), ...Object.keys(plan.owned)])].sort((a, b) => a.localeCompare(b))
+  const built = [...placed].reduce((n, [name, c]) => n + Math.min(c, plan.owned[name] ?? 0), 0)
+  if (!names.length)
+    return (
+      <div className="drawer-body">
+        <p className="hint">Add furniture to see it here. Then type how many of each you have built, and they come off the shopping list.</p>
+      </div>
+    )
+  return (
+    <div className="drawer-body">
+      <p className="hint">
+        {built} of {plan.pieces.length} pieces are built. A built piece needs no materials, so it is not in the cost.
+      </p>
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Furniture</th>
+            <th className="num">Level</th>
+            <th className="num">In the plan</th>
+            <th className="num">I have built</th>
+            <th className="num">To build</th>
+            <th className="num">Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          {names.map((name) => {
+            const f = byName.get(name)
+            const n = placed.get(name) ?? 0
+            const own = plan.owned[name] ?? 0
+            const todo = Math.max(0, n - own)
+            const c = f ? pieceCost(f, prices) : null
+            return (
+              <tr key={name} className={todo === 0 ? 'done' : ''}>
+                <td>
+                  <input type="checkbox" checked={todo === 0} aria-label={`I have built all ${name}`} onChange={(e) => onOwned(name, e.target.checked ? n : 0)} />{' '}
+                  <a href={wikiUrl(name)} target="_blank" rel="noreferrer">
+                    {name}
+                  </a>
+                </td>
+                <td className={`num ${(f?.level ?? 0) > level ? 'bad-text' : ''}`}>{f?.level ?? '?'}</td>
+                <td className="num">{n}</td>
+                <td className="num">
+                  <CommitInput className="have" type="number" min={0} max={999} value={own} aria-label={`${name} that I have built`} onCommit={(v) => onOwned(name, Number(v))} />
+                </td>
+                <td className="num">{todo}</td>
+                <td className="num">{c ? `${formatGp(c.gp * todo)}${c.complete ? '' : '+'}` : '?'}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 function Card({ label, value, sub, big, warn }: { label: string; value: string; sub?: string; big?: boolean; warn?: boolean }) {
   return (

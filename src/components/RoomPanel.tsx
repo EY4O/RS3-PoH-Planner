@@ -1,8 +1,10 @@
 import { FLOOR_NAMES, FLOOR_STYLES, ROOM_BY_ID } from '../data/rooms'
 import type { Furniture } from '../data/wiki'
 import { formatGp, pieceCost, shortGp, type PlacedRoom, type WallKind } from '../lib/plan'
+import { canvasUrl, floorCanvas } from '../lib/paint'
 import { wallKind } from '../lib/walls'
 import CommitInput from './CommitInput'
+import Icon from './Icon'
 
 interface Props {
   room: PlacedRoom
@@ -13,6 +15,7 @@ interface Props {
   /** Full cost of the room: room coins, floor style and all its furniture (sub-builds too). */
   cost: number
   onChange: (patch: Partial<PlacedRoom>) => void
+  onStairs: (on: boolean) => void
   onSetWall: (index: number, kind: WallKind) => void
   onSetCount: (name: string, count: number) => void
   onSelectPiece: (name: string) => void
@@ -24,8 +27,9 @@ interface Props {
 
 const KIND_TEXT: Record<WallKind, string> = { door: 'Doorway', window: 'Window', wall: 'Wall' }
 
-export default function RoomPanel({ room, counts, byName, prices, level, cost, onChange, onSetWall, onSetCount, onSelectPiece, onRotate, onDelete, onDuplicate, onAddFurniture }: Props) {
+export default function RoomPanel({ room, counts, byName, prices, level, cost, onChange, onStairs, onSetWall, onSetCount, onSelectPiece, onRotate, onDelete, onDuplicate, onAddFurniture }: Props) {
   const t = ROOM_BY_ID[room.type]
+  const style = FLOOR_STYLES.find((f) => f.id === room.floorStyle) ?? FLOOR_STYLES[0]
   const entries = Object.entries(counts).filter(([, n]) => n > 0)
   return (
     <div className="inspector-body">
@@ -51,33 +55,42 @@ export default function RoomPanel({ room, counts, byName, prices, level, cost, o
       </div>
       <div className="btn-row">
         <button onClick={onRotate} title="Turn (R)">
-          ⟳ Turn
+          <Icon name="turn" size={14} /> Turn
         </button>
         <button onClick={onDuplicate} title="Duplicate (Ctrl+D)">
-          ⧉ Duplicate
+          <Icon name="copy" size={14} /> Duplicate
         </button>
         <button className="danger" onClick={onDelete} title="Delete (Del)">
-          🗑 Delete
+          <Icon name="trash" size={14} /> Delete
         </button>
       </div>
-      <label className="check" title="Stairs double the room cost">
-        <input type="checkbox" checked={room.stairs} disabled={room.floor === 2} onChange={(e) => onChange({ stairs: e.target.checked })} />
+      <label className="check" title="As in the game, stairs double the room cost and make the same room on the floor above">
+        <input type="checkbox" checked={room.stairs} disabled={room.floor === 2} onChange={(e) => onStairs(e.target.checked)} />
         Stairs up (room cost ×2)
       </label>
-      <label className="field">
-        Floor style
-        <select value={room.floorStyle} onChange={(e) => onChange({ floorStyle: e.target.value })}>
-          {FLOOR_STYLES.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name} · {f.price ? `${formatGp(f.price)} gp` : 'free'} · lvl {f.level}
-            </option>
-          ))}
-        </select>
-      </label>
+      <h3>Floor style</h3>
+      <div className="swatches" role="radiogroup" aria-label="Floor style">
+        {FLOOR_STYLES.map((f) => (
+          <button
+            key={f.id}
+            role="radio"
+            aria-checked={room.floorStyle === f.id}
+            aria-label={f.name}
+            className={`${room.floorStyle === f.id ? 'on' : ''} ${f.level > level ? 'locked' : ''}`}
+            style={{ backgroundImage: `url(${canvasUrl(floorCanvas(f.id))})` }}
+            onClick={() => onChange({ floorStyle: f.id })}
+            title={`${f.name} · ${f.price ? `${formatGp(f.price)} coins` : 'free'} · level ${f.level}`}
+          />
+        ))}
+      </div>
+      <p className="hint">
+        {style.name} · {style.price ? `${formatGp(style.price)} coins` : 'free'}
+        {style.level > level && <span className="bad-text"> · needs level {style.level}</span>}
+      </p>
 
       <details className="sub">
         <summary>Doorways and walls ({t.doors.length})</summary>
-        <p className="hint">Each red mark on the plot is a doorway. You can also right-click a mark.</p>
+        <p className="hint">Each red mark on the plot is a free doorway. You can also click a mark on the plot, and add a room there.</p>
         <ul className="walls">
           {t.doors.map((_, i) => (
             <li key={i}>

@@ -12,6 +12,8 @@ import {
   levelForCount,
   type RoomType,
 } from '../data/rooms'
+import { DEFAULT_HOUSE_STYLE, HOUSE_STYLE_BY_ID, houseStyle } from '../data/houseStyles'
+import { currentName } from '../data/renames'
 import type { Furniture } from '../data/wiki'
 
 export type Rotation = 0 | 90 | 180 | 270
@@ -55,10 +57,14 @@ export interface Plan {
   sizes: Record<string, [number, number]>
   /** Shopping list: how many of each item the player already has. */
   have: Record<string, number>
+  /** House style (see data/houseStyles.ts): walls and roof of the whole house. */
+  style: string
+  /** Furniture that is already built (in the player's furniture storage or house): name -> count. */
+  owned: Record<string, number>
 }
 
 export function emptyPlan(): Plan {
-  return { version: 2, name: 'My dream house', level: 99, rooms: [], pieces: [], sizes: {}, have: {} }
+  return { version: 2, name: 'My dream house', level: 99, rooms: [], pieces: [], sizes: {}, have: {}, style: DEFAULT_HOUSE_STYLE, owned: {} }
 }
 
 /** The house portal: every house has one. New plans start with it below the first room. */
@@ -131,6 +137,8 @@ export interface Issue {
   /** Rooms and pieces the issue is about (all get marked on the grid). */
   ids: string[]
   floor?: number
+  /** Set where other code must know the type of problem. */
+  kind?: 'no-stairs'
 }
 
 /** Problems with room placement that the game would not allow. */
@@ -164,7 +172,7 @@ export function placementIssues(plan: Plan): Issue[] {
     if (upper.length === 0) continue
     const below = rooms.filter((r) => r.floor === floor - 1)
     if (!below.some((r) => r.stairs)) {
-      issues.push({ severity: 'error', ids: upper.map((r) => r.id), floor, message: `${FLOOR_NAMES[floor]} has rooms, but no room on the ${FLOOR_NAMES[floor - 1].toLowerCase()} has stairs.` })
+      issues.push({ severity: 'error', kind: 'no-stairs', ids: upper.map((r) => r.id), floor, message: `${FLOOR_NAMES[floor]} has rooms, but no room on the ${FLOOR_NAMES[floor - 1].toLowerCase()} has stairs.` })
     }
     for (const r of upper) {
       const rr = roomRect(r)
@@ -200,6 +208,45 @@ export function stackedAbove(plan: Plan, room: PlacedRoom): PlacedRoom[] {
   return out
 }
 
+/**
+ * Room coins, as the game asks for them. Stairs double the room cost because the game also makes
+ * the room above. So that room above is paid already, and stairs below a different room cost nothing.
+ */
+export function roomCosts(plan: Pick<Plan, 'rooms'>): Map<string, number> {
+  const out = new Map<string, number>()
+  const paid = new Set<string>()
+  for (const r of plan.rooms) {
+    const t = ROOM_BY_ID[r.type]
+    if (!t) continue
+    let extra = 0
+    if (r.stairs) {
+      const rr = roomRect(r)
+      const above = plan.rooms.filter((o) => o.floor === r.floor + 1 && overlaps(roomRect(o), rr))
+      const twin = above.find((o) => o.type === r.type && o.x === r.x && o.y === r.y && o.rot === r.rot)
+      if (twin) paid.add(twin.id)
+      if (twin || above.length === 0) extra = t.price
+    }
+    out.set(r.id, t.price + extra)
+  }
+  for (const r of plan.rooms) if (paid.has(r.id)) out.set(r.id, (out.get(r.id) ?? 0) - ROOM_BY_ID[r.type].price)
+  return out
+}
+
+/** Put stairs in a room. As in the game, this also makes the same room on the floor above if there is none. */
+export function addStairs(plan: Plan, roomId: string): Plan {
+  const room = plan.rooms.find((r) => r.id === roomId)
+  if (!room || room.floor >= 2) return plan
+  const rooms = plan.rooms.map((r) => (r.id === roomId ? { ...r, stairs: true } : r))
+  const rr = roomRect(room)
+  const above = rooms.some((o) => o.floor === room.floor + 1 && overlaps(roomRect(o), rr))
+  if (!above) {
+    // Doorways that lead outside cannot be open on an upper floor.
+    const walls = Object.fromEntries(ROOM_BY_ID[room.type].doors.map((_, i) => [i, 'window' as WallKind]))
+    rooms.push({ id: newId(), type: room.type, floor: room.floor + 1, x: room.x, y: room.y, rot: room.rot, stairs: false, floorStyle: DEFAULT_FLOOR_STYLE, walls })
+  }
+  return { ...plan, rooms }
+}
+
 export function roomName(r: PlacedRoom): string {
   return r.label?.trim() || ROOM_BY_ID[r.type]?.name || r.type
 }
@@ -219,6 +266,8 @@ export interface MaterialLine {
 export interface ShoppingList {
   roomCoins: number
   floorStyleCoins: number
+  /** Coins for the house style. */
+  houseStyleCoins: number
   /** Coins that are a material of furniture (for example Gold sink). */
   furnitureCoins: number
   materials: MaterialLine[]
@@ -243,17 +292,20 @@ export interface ShoppingList {
  * Build the full shopping list. Furniture that uses another furniture piece as a
  * material (for example Fancy jewellery box needs a Basic jewellery box) is expanded,
  * so you see the base materials you must buy.
+ * For a part of the house (a floor, a room), give the whole plan as `house`: the room above a
+ * staircase is paid with the room below it, and the house style is not a cost of one part.
  */
-export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, prices: Record<string, number>): ShoppingList {
+export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, prices: Record<string, number>, house?: Plan): ShoppingList {
   const reqs: Requirement[] = []
   let roomCoins = 0
   let floorStyleCoins = 0
   const furnCounts = new Map<string, number>()
+  const costs = roomCosts(house ?? plan)
 
   for (const r of plan.rooms) {
     const t = ROOM_BY_ID[r.type]
     if (!t) continue
-    roomCoins += t.price * (r.stairs ? 2 : 1)
+    roomCoins += costs.get(r.id) ?? 0
     reqs.push({ level: t.level, reason: `${t.name} room` })
     if (r.stairs) reqs.push({ level: r.floor >= 1 ? FLOOR_LEVELS[2] : STAIRS_LEVEL, reason: 'Stairs' })
     if (r.floor > 0) reqs.push({ level: FLOOR_LEVELS[r.floor], reason: FLOOR_NAMES[r.floor] })
@@ -277,8 +329,14 @@ export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, pric
   const plans = new Map<string, string>()
   const unknown: string[] = []
   let xp = 0
+  const stored = new Map(Object.entries(plan.owned))
 
-  const build = (name: string, qty: number, depth: number, top: boolean) => {
+  const build = (name: string, wanted: number, depth: number, top: boolean) => {
+    // Furniture that the player has already is used first: it needs no materials.
+    const used = Math.min(wanted, stored.get(name) ?? 0)
+    if (used) stored.set(name, stored.get(name)! - used)
+    const qty = wanted - used
+    if (qty <= 0) return
     const f = furniture.get(name)
     if (!f) {
       if (top) unknown.push(name)
@@ -298,6 +356,8 @@ export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, pric
   }
   for (const [name, n] of furnCounts) build(name, n, 0, true)
 
+  // The style is for the whole house: with no rooms there is nothing to pay.
+  const houseStyleCoins = roomCount > 0 && !house ? houseStyle(plan.style).price : 0
   let planCoins = 0
   for (const p of plans.values()) if (p in prices) planCoins += prices[p]
   const furnitureCoins = matQty.get('Coins') ?? 0
@@ -330,6 +390,7 @@ export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, pric
   return {
     roomCoins,
     floorStyleCoins,
+    houseStyleCoins,
     furnitureCoins,
     materials,
     materialGeTotal,
@@ -340,7 +401,7 @@ export function shoppingList(plan: Plan, furniture: Map<string, Furniture>, pric
       .sort((a, b) => a.furniture.localeCompare(b.furniture)),
     unknownFurniture: unknown,
     planCoins,
-    totalGold: roomCoins + floorStyleCoins + furnitureCoins + materialGeTotal + planCoins,
+    totalGold: roomCoins + floorStyleCoins + houseStyleCoins + furnitureCoins + materialGeTotal + planCoins,
     xp,
     roomCount,
     furnitureCount,
@@ -421,7 +482,7 @@ export function sanitizePlan(v: unknown): Plan | null {
     if (r.furniture && typeof r.furniture === 'object') {
       for (const [name, n] of Object.entries(r.furniture)) {
         const c = Math.min(Math.floor(Number(n)) || 0, 500)
-        for (let i = 0; i < c; i++) pieces.push({ id: newId(), name, floor: room.floor, x: room.x, y: room.y, rot: 0, roomId: room.id })
+        for (let i = 0; i < c; i++) pieces.push({ id: newId(), name: currentName(name), floor: room.floor, x: room.x, y: room.y, rot: 0, roomId: room.id })
       }
     }
   }
@@ -434,7 +495,7 @@ export function sanitizePlan(v: unknown): Plan | null {
       const inRoom = typeof q.roomId === 'string' && keptIds.has(q.roomId) && floorOf.get(q.roomId) === floor
       pieces.push({
         id: uniqueId(q.id),
-        name: q.name.slice(0, 120),
+        name: currentName(q.name.slice(0, 120)),
         floor,
         x: clampInt(q.x, -16, PLOT_SIZE + 16, 0),
         y: clampInt(q.y, -16, PLOT_SIZE + 16, 0),
@@ -446,16 +507,18 @@ export function sanitizePlan(v: unknown): Plan | null {
   const sizes: Record<string, [number, number]> = {}
   if (p.sizes && typeof p.sizes === 'object') {
     for (const [k, v] of Object.entries(p.sizes)) {
-      if (Array.isArray(v)) sizes[k] = [clampInt(v[0], 1, 16), clampInt(v[1], 1, 16)]
+      if (Array.isArray(v)) sizes[currentName(k)] = [clampInt(v[0], 1, 16), clampInt(v[1], 1, 16)]
     }
   }
-  const have: Record<string, number> = {}
-  const rawHave = (p as { have?: unknown }).have
-  if (rawHave && typeof rawHave === 'object') {
-    for (const [k, v] of Object.entries(rawHave)) {
-      const n = Math.floor(Number(v))
-      if (n > 0) have[k] = Math.min(n, 1e12)
+  const counts = (raw: unknown, max: number) => {
+    const out: Record<string, number> = {}
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        const n = Math.floor(Number(v))
+        if (n > 0) out[currentName(k)] = Math.min(n, max)
+      }
     }
+    return out
   }
   return {
     version: 2,
@@ -464,7 +527,9 @@ export function sanitizePlan(v: unknown): Plan | null {
     rooms,
     pieces: pieces.slice(0, MAX_PLAN_PIECES),
     sizes,
-    have,
+    have: counts(p.have, 1e12),
+    style: typeof p.style === 'string' && HOUSE_STYLE_BY_ID[p.style] ? p.style : DEFAULT_HOUSE_STYLE,
+    owned: counts(p.owned, 9999),
   }
 }
 

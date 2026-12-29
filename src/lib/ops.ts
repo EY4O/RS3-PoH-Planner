@@ -1,7 +1,8 @@
 // Pure plan operations. Each takes a plan and returns a new plan (no mutation).
 import { BUILD_AREA, DEFAULT_FLOOR_STYLE, inBuildArea } from '../data/rooms'
+import { joinDoorways } from './doors'
 import { findFreeSpot, pieceRect, roomForRect, roomHasTile, rotatePiecesWithRoom, type SizeOf } from './pieces'
-import { gap, newId, overlaps, roomRect, stackedAbove, type Piece, type PlacedRoom, type Plan, type Rect, type Rotation } from './plan'
+import { addStairs, gap, newId, overlaps, roomRect, stackedAbove, type Piece, type PlacedRoom, type Plan, type Rect, type Rotation } from './plan'
 
 /** The next turn, 90° clockwise. */
 export const turn = (r: Rotation): Rotation => ((r + 90) % 360) as Rotation
@@ -47,11 +48,12 @@ export function moveSelection(plan: Plan, ids: Set<string>, dx: number, dy: numb
   const freePieces = new Set(plan.pieces.filter((q) => ids.has(q.id) && !(q.roomId && rooms.has(q.roomId))).map((q) => q.id))
   // Nothing in the plan has these ids (for example after an undo): no change, so no undo step.
   if (rooms.size === 0 && freePieces.size === 0) return plan
-  const next: Plan = {
+  let next: Plan = {
     ...plan,
     rooms: plan.rooms.map((r) => (rooms.has(r.id) ? { ...r, x: r.x + dx, y: r.y + dy } : r)),
     pieces: plan.pieces.map((q) => ((q.roomId && rooms.has(q.roomId)) || freePieces.has(q.id) ? { ...q, x: q.x + dx, y: q.y + dy } : q)),
   }
+  next = joinDoorways(next, rooms)
   // Moved pieces and outdoor pieces get a new room (a room can now be on top of a garden piece).
   const toSettle = new Set(freePieces)
   if (rooms.size) for (const q of next.pieces) if (!q.roomId) toSettle.add(q.id)
@@ -70,7 +72,7 @@ export function rotateSelection(plan: Plan, ids: Set<string>, sizeOf: SizeOf): P
     return { ...q, rot: turn(q.rot) }
   })
   if (rooms.size === 0 && free.size === 0) return plan
-  const next = { ...plan, rooms: plan.rooms.map((r) => (rooms.has(r.id) ? { ...r, rot: turn(r.rot) } : r)), pieces }
+  const next = joinDoorways({ ...plan, rooms: plan.rooms.map((r) => (rooms.has(r.id) ? { ...r, rot: turn(r.rot) } : r)), pieces }, rooms)
   return settle(next, free, sizeOf)
 }
 
@@ -170,9 +172,10 @@ export function placePiece(plan: Plan, name: string, floor: number, x: number, y
   return { plan: { ...plan, pieces: [...plan.pieces, q] }, id: q.id }
 }
 
-export function placeRoom(plan: Plan, type: string, floor: number, x: number, y: number, rot: Rotation, sizeOf: SizeOf): { plan: Plan; id: string } {
+export function placeRoom(plan: Plan, type: string, floor: number, x: number, y: number, rot: Rotation, sizeOf: SizeOf, stairs = false): { plan: Plan; id: string } {
   const r: PlacedRoom = { id: newId(), type, floor, x, y, rot, stairs: false, floorStyle: DEFAULT_FLOOR_STYLE }
-  const next = { ...plan, rooms: [...plan.rooms, r] }
+  let next = joinDoorways({ ...plan, rooms: [...plan.rooms, r] }, new Set([r.id]))
+  if (stairs) next = addStairs(next, r.id)
   return { plan: settle(next, new Set(next.pieces.filter((q) => !q.roomId && q.floor === floor).map((q) => q.id)), sizeOf), id: r.id }
 }
 

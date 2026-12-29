@@ -16,6 +16,8 @@ export type Kind =
   | 'houseportal' | 'nexus' | 'crystalstand' | 'marker' | 'warsaltar' | 'burner' | 'jewellery' | 'spirittree' | 'darkobelisk'
   | 'capestand' | 'mat' | 'serenstone' | 'bookpile' | 'floatbooks' | 'quill' | 'scrolls' | 'urn' | 'bowl' | 'mirror'
   | 'bannerpole' | 'mural' | 'vaultdoor' | 'telescope' | 'goldpile'
+  | 'floorballoons' | 'wallballoons' | 'fern'
+  | 'snowman' | 'candycane' | 'lollipop' | 'lodgesign' | 'gift' | 'fir' | 'planter' | 'easel'
   | 'box'
   // floor covers
   | 'rug' | 'roundrug' | 'ground' | 'cobble'
@@ -32,6 +34,8 @@ export interface Look {
   accent: number
   /** The name says tall, large, big or huge (a tall hedge, for example). */
   tall: boolean
+  /** The number in a name like "Snowman (3)" or "Candles (4 candles 1)". 5 is the second group of four candles. */
+  variant?: number
   /** For kind 'cobble': the path variant and its stone layout. */
   path?: PathInfo
   /** The box that the game model fills, in tiles: [x0, x1, y0, y1, z0, z1]. The drawn shape is fitted to it. */
@@ -99,7 +103,7 @@ function firstMatch(table: [RegExp, number][], text: string): number | null {
 
 const TREE_LEAVES: [RegExp, number][] = [
   [/magic/, 0x3fa0a8],
-  [/maple/, 0xc8782e],
+  [/maple/, 0xc8502a],
   [/yew/, 0x2f6a38],
   [/willow/, 0x8ab85a],
   [/spirit/, 0x7ac8a0],
@@ -107,7 +111,16 @@ const TREE_LEAVES: [RegExp, number][] = [
 
 function floorKind(n: string, category: string, sub: string): Kind {
   if (/spirit tree/.test(n)) return 'spirittree'
+  if (/firepit|swamp brazier/.test(n)) return 'campfire'
   if (/christmas tree|wintumber tree/.test(n)) return 'conifer'
+  if (/snowy fir/.test(n)) return 'fir'
+  if (/snowman/.test(n)) return 'snowman'
+  if (/candy cane/.test(n)) return 'candycane'
+  if (/lollypop|lollipop/.test(n)) return 'lollipop'
+  if (/lodge sign/.test(n)) return 'lodgesign'
+  if (/christmas present/.test(n)) return 'gift'
+  if (/flower planter/.test(n)) return 'planter'
+  if (/shield painting easel/.test(n)) return 'easel'
   if (/dead tree/.test(n)) return 'deadtree'
   if (/\btree\b|sapling/.test(n)) return 'tree'
   if (/hedge/.test(n)) return 'hedge'
@@ -120,7 +133,7 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/fairy ring/.test(n)) return 'ring'
   if (/nexus/.test(n)) return 'nexus'
   if (/crystal ball|crystal of power/.test(n)) return 'crystalstand'
-  if (/ritual marker/.test(n)) return 'marker'
+  if (/ritual marker/.test(n)) return /star|gatestone|power/.test(n) ? 'marker' : 'statue'
   if (/plaque \(floor\)/.test(n)) return 'mat'
   if (/mural/.test(n)) return 'mural'
   if (/jewellery box/.test(n)) return 'jewellery'
@@ -182,7 +195,8 @@ function floorKind(n: string, category: string, sub: string): Kind {
   if (/lamp post/.test(n)) return 'lamppost'
   if (/lamp|lantern|\blights?\b/.test(n)) return 'lamp'
   if (/altar/.test(n)) return 'altar'
-  if (/\bbush\b|big fern/.test(n)) return 'bush'
+  if (/\bfern\b/.test(n)) return 'fern'
+  if (/\bbush\b/.test(n)) return 'bush'
   if (/planter|flower|\bpots?\b/.test(n)) return 'plant'
   switch (sub) {
     case 'Beds': return 'bed'
@@ -213,10 +227,12 @@ function floorKind(n: string, category: string, sub: string): Kind {
 }
 
 function wallKind(n: string, sub: string): Kind {
+  if (/darklight|silverlight/.test(n)) return 'plaque'
   if (/painting|portrait|\bmap\b|chart|certificate/.test(n)) return 'painting'
   if (sub === 'Shelves' || /shelves|shelf/.test(n)) return 'shelf'
   if (sub === 'Clocks' || /clock/.test(n)) return 'wallclock'
-  if (/bunting|garland|cobweb|wreath|balloons/.test(n)) return 'garland'
+  if (/balloons/.test(n)) return 'wallballoons'
+  if (/bunting|garland|cobweb|wreath/.test(n)) return 'garland'
   if (/banner|cape|tapestry/.test(n)) return 'banner'
   if (/shield|dartboard/.test(n)) return 'shield'
   if (/light|torch|lamp/.test(n)) return 'walllight'
@@ -257,6 +273,13 @@ const KIND_MAIN: Partial<Record<Kind, number>> = {
   urn: 0x5c4a6a,
   bowl: 0x3c3c42,
   goldpile: 0xd9b23c,
+  snowman: 0xf0f4f8,
+  candycane: 0xe8eef4,
+  lollipop: 0x5a4030,
+  lodgesign: 0xe8e8ea,
+  gift: 0xc01c1c,
+  planter: 0x7a5232,
+  easel: 0x8a6238,
   mural: 0x8d8d92,
   marker: 0x3a2f2f,
   castle: 0xd9c38a,
@@ -333,7 +356,8 @@ export function furnitureLook(name: string, category: string, subcategory: strin
   }
   let kind = floorKind(n, category, subcategory)
   // Fences, hedges and garden walls always stand up, also when the size data calls them a floor cover.
-  if (overlay && !UPRIGHT.has(kind)) kind = /grass|path|paving|cobblestone|flagstone/.test(n) ? 'ground' : /circular|round|ritual marker|plaque/.test(n) ? 'roundrug' : 'rug'
+  if (overlay && kind === 'balloons') kind = 'floorballoons'
+  else if (overlay && !UPRIGHT.has(kind)) kind = /grass|path|paving|cobblestone|flagstone/.test(n) ? 'ground' : /circular|round|ritual marker|plaque/.test(n) ? 'roundrug' : 'rug'
   else if (wall && !overlay) kind = wallKind(n, subcategory)
 
   const material = firstMatch(MATERIALS, n)
@@ -346,16 +370,20 @@ export function furnitureLook(name: string, category: string, subcategory: strin
   if (kind === 'tree' || kind === 'conifer' || kind === 'spirittree') accent = firstMatch(TREE_LEAVES, n) ?? LEAF
   // An eagle lectern has a gold eagle and a demon lectern has red horns. The cauldron liquid follows its tier.
   if (kind === 'lectern') accent = /eagle/.test(n) ? GOLD : /demon/.test(n) ? 0xa02a2a : accent
-  if (kind === 'cauldron' && colour === null) accent = /arcane/.test(n) ? 0xff5ad0 : /bubbling/.test(n) ? 0x5ad0ff : 0x6ad06a
+  if (kind === 'cauldron' && colour === null) accent = /arcane/.test(n) ? 0xd058f0 : /bubbling/.test(n) ? 0xf058c8 : 0xd83068
+  if (kind === 'brazier' || kind === 'campfire') accent = /green|guthix/.test(n) ? 0x6ae060 : 0xffa23c
+  if (kind === 'pumpkin') main = 0xe08a2e
   if (kind === 'ground') {
     main = /grass/.test(n) ? 0x5a8a44 : (material ?? STONE)
     accent = shade(main, 0.85)
   }
+  if (/balloons$/.test(kind)) accent = /mixed/.test(n) ? 0xe090b0 : (colour ?? 0xd04a3a)
   if (kind === 'rug' || kind === 'roundrug') main = colour ?? KIND_ACCENT.rug!
   // The portal nexus has copper rings around a dark stone frame.
   // The lamp post has iron parts on a wood post.
+  const variant = /4 candles 2/.test(n) ? 5 : Number(n.match(/snowman \((\d)\)|\((\d) candles/)?.slice(1).find(Boolean)) || undefined
   const trim = gilded ? GOLD : kind === 'nexus' ? 0xc27a4a : kind === 'lamppost' ? 0x5a5a5a : shade(main, 0.62)
-  return { kind, main, trim, accent, tall: /\b(tall|large|big|huge)\b/.test(n) }
+  return { kind, main, trim, accent, variant, tall: /\b(tall|large|big|huge)\b|firepit with/.test(n) }
 }
 
 // ---------------------------------------------------------------- measured looks
@@ -370,7 +398,7 @@ export type MeasuredRow = number[]
 /** These kinds use the accent colour for light, fire, magic or water: the planner keeps its own colour. */
 const OWN_ACCENT = new Set<Kind>([
   'portal', 'houseportal', 'nexus', 'crystalstand', 'darkobelisk', 'serenstone', 'lamp', 'walllight', 'brazier', 'candles',
-  'cauldron', 'campfire', 'fireplace', 'ring', 'floatbooks', 'marker', 'mural', 'warsaltar', 'tank', 'fountain', 'well', 'sink', 'cobble', 'pool', 'lamppost', 'dresser', 'scrolls',
+  'cauldron', 'campfire', 'fireplace', 'ring', 'floatbooks', 'marker', 'mural', 'warsaltar', 'tank', 'fountain', 'well', 'sink', 'cobble', 'pool', 'lamppost', 'dresser', 'scrolls', 'floorballoons', 'wallballoons', 'balloons',
 ])
 
 /** A colour as hue and saturation (light does not change them) plus a weak brightness value. */
@@ -414,7 +442,9 @@ export function applyMeasured(look: Look, row: MeasuredRow | undefined): Look {
   const mains = usable(look.main)
   const near = nearest(look.main, mains.filter((p) => p.share >= 8))
   const main = near && colourDistance(near.c, look.main) <= 0.35 ? near : (mains.find((p) => p.share >= 12) ?? null)
-  if (main) {
+  // The model of a carved pumpkin is white, and the stone trims are brown: their real colour is in a picture
+  // that the data does not have.
+  if (main && look.kind !== 'pumpkin' && look.kind !== 'kerb') {
     out.main = main.c
     used.add(main.c)
   }
@@ -428,7 +458,8 @@ export function applyMeasured(look: Look, row: MeasuredRow | undefined): Look {
   } else if (plainTrim) out.trim = wantTrim
 
   if (!OWN_ACCENT.has(look.kind)) {
-    const rest = usable(look.accent).filter((p) => p.share >= 3 && !used.has(p.c))
+    // The leaves of the maple are nearly black in the data.
+    const rest = usable(look.accent).filter((p) => p.share >= 3 && !used.has(p.c) && (look.kind !== 'tree' || feature(p.c)[3] > 0.14))
     const same = nearest(look.accent, rest)
     if (same && colourDistance(same.c, look.accent) <= 0.3) out.accent = same.c
     else {

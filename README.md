@@ -21,8 +21,12 @@ RS3 House Planner is a free web app for the player-owned house after the July 20
 - 🪑 **Furniture with a footprint** — all ~730 furniture pieces from the wiki. Drag, turn and copy each piece; it knows which room it's in.
 - 💰 **The full bill** — materials, GE price each, room coins, floor styles, plans, Construction XP and total gold, for the whole house, one floor or one room. Tick off what you already have.
 - 📏 **Your level's limits** — rooms, furniture and floors counted against your Construction level, with the level that raises each cap. Rooms and furniture you can't build yet are marked.
-- 🚪 **Doorways that line up** — right-click a red door mark to make it a window or a wall. The planner warns when doorways don't meet, when furniture blocks one, or when an upper-floor door opens onto thin air.
-- 🧊 **3D preview** — press **3** to walk around the house in 3D: walls with door and window frames, floors with a pattern for each floor style, stairs, an optional roof (the **Roofs** switch), and furniture with its own shape for each type (beds, tables, bookcases, trees, portals, altars and more) in the colour of its material. Garden cobblestone paths are drawn stone by stone, with their real curved, diagonal and end shapes, in 2D and in 3D. You can also build in 3D: select a room or a piece in the catalog and click in the view (the preview is green where the game permits the item and red where it does not), or click an item and drag it to move it.
+- 🚪 **Build from a doorway** — click a red doorway and pick a room, as in the game: only the rooms that fit there are lit, and the new room arrives turned and lined up. The same menu makes the doorway a window or a wall. Rooms that meet open their doorways, stairs make the room above, and the planner warns when furniture blocks a doorway.
+- 🗺️ **A plan that looks like your house** — the 2D plan has painted floors and grass, walls in the colour of your house style, and furniture seen from above at its real size.
+- 🧊 **Build in 3D** — press **3** for the house in 3D, in any of the 6 house styles. Walls can be up, low, or cut away on the side you look from; roofs are a switch. Place rooms and furniture there too: the preview is green where the game permits the item and red where it does not.
+- 🚶 **Walk through it** — go through the rooms and up the stairs at eye height, by day, in the evening or at night with the lamps lit.
+- 📷 **Save a picture** — a PNG of the floor plan (with the name, level and cost) or of the 3D view.
+- 🧰 **What you already own** — type how many of each piece you have built, and they come off the shopping list. Star the furniture you like to find it again.
 - ↶ **Edits you can take back** — undo and redo, multi-select, box select, duplicate, right-click menus and keyboard shortcuts for everything.
 - 📂 **Several plans** — keep as many houses as you like, start from one of four templates (a starter home, a prayer and skilling house, a teleport and PvM hub, and an endgame house) laid out around the wiki's house guide, and share a plan with a short link.
 
@@ -31,7 +35,7 @@ RS3 House Planner is a free web app for the player-owned house after the July 20
 | | |
 |---|---|
 | ![The cost panel](docs/images/readme-cost.png) **Cost panel** — every material with its GE price, what you still need to buy, and the total gold | ![The 3D preview](docs/images/readme-3d.png) **3D preview** — walls, doorways, floors, furniture shapes and garden paths, with orbit, pan and zoom |
-| ![The doorway menu](docs/images/readme-doorway.png) **Doorways** — right-click a door mark to make it a doorway, window or wall | ![A new plan](docs/images/readme-start.png) **A fresh start** — one Square and the house portal, as in the game, with four templates to start from |
+| ![The doorway menu](docs/images/readme-doorway.png) **Doorways** — click a door mark to add a room, or to make it a doorway, window or wall | ![A new plan](docs/images/readme-start.png) **A fresh start** — one Square and the house portal, as in the game, with four templates to start from |
 
 <sub>Furniture pictures come from the RuneScape Wiki.</sub>
 
@@ -65,8 +69,8 @@ Double-click `Start RS3 House Planner.bat`. The first start installs the package
 ## 🚀 Getting Started
 
 1. Set your **Construction level** in the top bar. The counters next to it show your room, furniture and floor limits.
-2. Pick a room on the left and click the plot (or drag it there). Rooms that touch need their red doorway marks lined up.
-3. Select a room and click **+ Add**, or open the **Furniture** tab and click or drag a piece onto the plot.
+2. Click a red doorway and pick a room, or pick a room on the left and click the plot. The mouse wheel turns the item in your hand.
+3. Select a room and click **+ Add**, or pick a piece on the left and click the plot. **Shift** + click places more than one.
 4. Press **C** (or click the bar at the bottom) for the cost panel and the shopping list. Use **Issues** to jump to anything the game wouldn't allow.
 5. Press **?** for every shortcut.
 
@@ -163,6 +167,7 @@ This is a free, non-commercial fan project. It isn't made by or connected to Jag
 <details>
 <summary><b>Every version, newest first</b></summary>
 
+- **2.0.0** — A new look in the style of the RS3 build mode: painted 2D floor plans with furniture seen from above, 6 house styles, a rebuilt 3D view with day, evening and night, and a walk mode. Rugs, paintings, portals and murals have their own drawings, and the Christmas furniture has its own shapes. Plans that use renamed furniture (Banquet, Flowerbed trim) still open. New tools: add a room from a doorway, favourites, "I have built" counts, and pictures of the plan as a PNG.
 - **1.0.0** — First public version: all 12 rooms, furniture placement with sizes, the full shopping list with live GE prices, level limits, doorway checks, undo and redo, saved plans, templates, share links and the 3D preview.
 
 </details>

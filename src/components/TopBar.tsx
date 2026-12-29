@@ -4,6 +4,7 @@ import { TEMPLATES } from '../data/templates'
 import type { GameData } from '../lib/data'
 import type { SavedPlan } from '../lib/library'
 import CommitInput from './CommitInput'
+import Icon from './Icon'
 
 interface Props {
   name: string
@@ -83,13 +84,15 @@ export default memo(function TopBar(p: Props) {
   return (
     <header className="topbar">
       <div className="brand" title="RS3 House Planner">
-        <span className="logo">⌂</span>
+        <span className="logo">
+          <Icon name="home" size={22} />
+        </span>
         <span className="brand-name">House Planner</span>
       </div>
       <div className="plans-menu" ref={ref}>
         <CommitInput className="plan-name" value={p.name} maxLength={60} onCommit={p.onName} aria-label="Plan name" />
         <button className="icon" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-haspopup="menu" aria-label="My plans" title="My plans">
-          ▾
+          <Icon name="chevron" size={14} />
         </button>
         {menu && (
           <div className="dropdown" role="menu">
@@ -142,13 +145,13 @@ export default memo(function TopBar(p: Props) {
         <span className="sync-text">{d.syncing ? 'Syncing' : d.error ? 'Offline' : 'Wiki data'}</span>
       </button>
       <button onClick={p.onShare} title="Copy a link to this plan">
-        Share
+        <Icon name="share" size={15} /> <span className="lbl">Share</span>
       </button>
       <button className="icon" onClick={p.onSettings} title="Settings and themes" aria-label="Settings">
-        ⚙
+        <Icon name="settings" />
       </button>
       <button className="icon" onClick={p.onHelp} title="Help (?)" aria-label="Help">
-        ?
+        <Icon name="help" />
       </button>
     </header>
   )

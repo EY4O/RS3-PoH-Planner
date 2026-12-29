@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { BUILD_AREA, PLOT_SIZE } from '../data/rooms'
-import { THEMES, type Settings } from '../lib/settings'
+import { THEMES, type PieceLook, type Settings } from '../lib/settings'
 import { useModal } from './useModal'
 
 interface Props {
@@ -41,18 +41,26 @@ export default function SettingsPanel({ settings, onChange, onClose, onResync, o
         </div>
 
         <h3>Plot</h3>
+        <label className="field">
+          Furniture on the 2D plan
+          <select value={settings.pieceLook} onChange={(e) => onChange({ pieceLook: e.target.value as PieceLook })}>
+            <option value="top">Seen from above, at its real size</option>
+            <option value="icons">Small wiki pictures</option>
+            <option value="initials">Initials (the fastest)</option>
+          </select>
+        </label>
         <label className="check setting">
-          <input type="checkbox" checked={settings.pictures} onChange={(e) => onChange({ pictures: e.target.checked })} />
+          <input type="checkbox" checked={settings.wheelTurns} onChange={(e) => onChange({ wheelTurns: e.target.checked })} />
           <span>
-            Furniture pictures
-            <span className="hint block">Show the wiki picture on each piece. Off shows short initials, which is faster on big houses.</span>
+            Wheel turns the item in your hand
+            <span className="hint block">As in the game. Hold Alt to zoom with the wheel while you place an item.</span>
           </span>
         </label>
         <label className="check setting">
           <input type="checkbox" checked={settings.labels} onChange={(e) => onChange({ labels: e.target.checked })} />
           <span>
             Room names
-            <span className="hint block">Show the name and piece count above each room.</span>
+            <span className="hint block">Show the name on the wall of each room.</span>
           </span>
         </label>
         <label className="check setting">

@@ -1,11 +1,17 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react'
+import { houseStyle } from '../data/houseStyles'
 import { BUILD_AREA, PLOT_SIZE, ROOM_BY_ID } from '../data/rooms'
 import { wikiImage } from '../data/wiki'
 import { pieceSize, type SizeOf } from '../lib/pieces'
 import { roomName, roomSize, type Piece, type PlacedRoom, type Rotation } from '../lib/plan'
 import { pathInfo, pathStones, stonesPath, turnTransform } from '../lib/paths'
+import { canvasUrl, css, FLOOR_COLOURS, FLOOR_SPAN, floorCanvas, grassCanvas } from '../lib/paint'
+import type { ModelIndex } from '../lib/gameModels'
+import type { PieceLook } from '../lib/settings'
+import { shade } from '../lib/furnitureLook'
 import { shapePath } from '../lib/shapes'
-import { roomDoors } from '../lib/walls'
+import { roomDoors, roomOutline, sameDoor } from '../lib/walls'
+import type { TopPicture } from './topDown'
 import { DRAG_TYPE, fitCamera, MAX_S, MIN_S, zoomCamera, type Camera, type Placing } from '../lib/camera'
 
 interface Props {
@@ -17,13 +23,21 @@ interface Props {
   bad: Set<string>
   warn: Set<string>
   placing: Placing
-  pictures: boolean
+  pieceLook: PieceLook
+  /** Painted grass and floors (false: flat colours, for the themes that look like paper). */
+  painted: boolean
+  /** House style: the colour of the walls follows it. */
+  style: string
+  models: ModelIndex | null
+  byCategory: (name: string) => { category: string; subcategory: string }
+  wheelTurns: boolean
+  onTurnPlacing: (steps: number) => void
   labels: boolean
   camera: Camera | null
   onCamera: (c: Camera) => void
   onSize: (w: number, h: number) => void
   onSelect: (ids: string[], mode: 'set' | 'toggle' | 'add') => void
-  onPlace: (x: number, y: number) => void
+  onPlace: (x: number, y: number, more: boolean) => void
   onDrop: (data: string, x: number, y: number) => void
   onDragMove: (ids: string[], dx: number, dy: number) => void
   onDragEnd: (moved: boolean) => void
@@ -31,6 +45,8 @@ interface Props {
   onContextMenu: (id: string | null, clientX: number, clientY: number) => void
   onDoorMenu: (roomId: string, index: number, clientX: number, clientY: number) => void
   onCancelPlacing: () => void
+  /** Does the game permit the item in the hand at this tile? */
+  canPlaceAt: (x: number, y: number) => boolean
 }
 
 function initials(name: string): string {
@@ -49,59 +65,82 @@ function glyphTransform(room: { type: string; x: number; y: number; rot: Rotatio
   return `translate(${room.x + W / 2 - t.w / 2},${room.y + H / 2 - t.h / 2}) rotate(${room.rot},${t.w / 2},${t.h / 2})`
 }
 
-const RoomView = memo(function RoomView({
+const pointsPath = (pts: [number, number][]) => 'M' + pts.map(([x, y]) => `${x},${y}`).join(' L') + ' Z'
+
+/** The spiral stairs, seen from above. */
+const STAIR_LINES = Array.from({ length: 14 }, (_, i) => {
+  const a = (i / 14) * Math.PI * 2
+  return `M${(Math.cos(a) * 0.24).toFixed(2)},${(Math.sin(a) * 0.24).toFixed(2)} L${Math.cos(a).toFixed(2)},${Math.sin(a).toFixed(2)}`
+}).join(' ')
+
+/** The floor of a room. It is the part that you click and drag. */
+const RoomFloor = memo(function RoomFloor({ room, painted, onDown, onHover }: { room: PlacedRoom; painted: boolean; onDown: (e: RPointerEvent, id: string) => void; onHover: Props['onHover'] }) {
+  return (
+    <g className="room-g" data-id={room.id} onPointerDown={(e) => onDown(e, room.id)} onPointerEnter={() => onHover(room.id)} onPointerLeave={() => onHover(null)}>
+      <path className="room" d={pointsPath(roomOutline(room))} style={painted ? { fill: `url(#floor-${room.floorStyle})` } : undefined} />
+    </g>
+  )
+})
+
+/** The walls and doorways of a room: above the rugs and below the other furniture. */
+const RoomWalls = memo(function RoomWalls({
   room,
   selected,
   state,
-  count,
-  onDown,
-  onDoorMenu,
-  onHover,
+  joined,
+  painted,
 }: {
   room: PlacedRoom
   selected: boolean
   state: '' | 'bad' | 'warn'
-  count: number
-  onDown: (e: RPointerEvent, id: string) => void
-  onDoorMenu: Props['onDoorMenu']
-  onHover: Props['onHover']
+  /** Door marks that meet a doorway of another room, as a list of numbers. */
+  joined: string
+  painted: boolean
 }) {
-  const t = ROOM_BY_ID[room.type]
-  const { w, h } = roomSize(t, room.rot)
-  const doors = roomDoors(room)
-  const name = roomName(room)
+  const d = pointsPath(roomOutline(room))
+  const open = new Set(joined.split(','))
   return (
-    <g className="room-g" data-id={room.id} onPointerDown={(e) => onDown(e, room.id)} onPointerEnter={() => onHover(room.id)} onPointerLeave={() => onHover(null)}>
-      <path className={`room ${selected ? 'selected' : ''} ${state} floor-${room.floorStyle}`} d={shapePath(t.shape, t.w, t.h)} transform={glyphTransform(room)} />
-      {doors.map((d) => (
-        <line
-          key={d.index}
-          className={`door-mark ${d.kind}`}
-          x1={d.o === 'h' ? d.x - 1 : d.x}
-          y1={d.o === 'h' ? d.y : d.y - 1}
-          x2={d.o === 'h' ? d.x + 1 : d.x}
-          y2={d.o === 'h' ? d.y : d.y + 1}
-          onContextMenu={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            onDoorMenu(room.id, d.index, e.clientX, e.clientY)
-          }}
-        >
-          <title>{`${d.kind === 'door' ? 'Doorway' : d.kind === 'window' ? 'Window' : 'Wall'} (right-click to change)`}</title>
-        </line>
-      ))}
-      {room.stairs && (
-        <g className="stairs" transform={`translate(${room.x + w / 2},${room.y + h / 2})`}>
-          <rect x={-1} y={-1} width={2} height={2} rx={0.2} />
-          <path d="M-0.7,0.6 H-0.2 V0.1 H0.3 V-0.4 H0.8" />
-        </g>
-      )}
-      <text x={room.x + 0.3} y={room.y - 0.35} className="room-tag">
-        {name}
-        {count > 0 ? ` · ${count}` : ''}
-      </text>
+    <g className="room-walls">
+      <path className="wall-shade" d={d} />
+      <path className="wall-out" d={d} />
+      <path className="wall-in" d={d} />
+      {roomDoors(room).map((m) => {
+        const line = m.o === 'h' ? { x1: m.x - 1, y1: m.y, x2: m.x + 1, y2: m.y } : { x1: m.x, y1: m.y - 1, x2: m.x, y2: m.y + 1 }
+        const isOpen = open.has(String(m.index)) && m.kind === 'door'
+        return (
+          <g key={m.index}>
+            {isOpen && painted && <line className="door-floor" {...line} style={{ stroke: css(shade(FLOOR_COLOURS[room.floorStyle] ?? 0x8c6243, 0.78)) }} />}
+            <line className={`door-mark ${m.kind} ${isOpen ? 'joined' : ''}`} {...line} />
+          </g>
+        )
+      })}
+      <path className={`room-edge ${selected ? 'selected' : ''} ${state}`} d={d} />
     </g>
   )
+})
+
+/** The parts of the doorways that react to the mouse. They are above the furniture, so a path or a hedge does not hide them. */
+const DoorHits = memo(function DoorHits({ room, joined, onDoorMenu }: { room: PlacedRoom; joined: string; onDoorMenu: Props['onDoorMenu'] }) {
+  const open = new Set(joined.split(','))
+  return roomDoors(room).map((m) => (
+    <line
+      key={m.index}
+      className="door-hit"
+      x1={m.o === 'h' ? m.x - 1 : m.x}
+      x2={m.o === 'h' ? m.x + 1 : m.x}
+      y1={m.o === 'h' ? m.y : m.y - 1}
+      y2={m.o === 'h' ? m.y : m.y + 1}
+      onPointerDown={(e) => e.button === 0 && e.stopPropagation()}
+      onClick={(e) => onDoorMenu(room.id, m.index, e.clientX, e.clientY)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        onDoorMenu(room.id, m.index, e.clientX, e.clientY)
+      }}
+    >
+      <title>{open.has(String(m.index)) && m.kind === 'door' ? 'Open doorway between two rooms' : `${m.kind === 'door' ? 'Doorway' : m.kind === 'window' ? 'Window' : 'Wall'}: click to add a room here or to change it`}</title>
+    </line>
+  ))
 })
 
 const PieceView = memo(function PieceView({
@@ -113,6 +152,7 @@ const PieceView = memo(function PieceView({
   selected,
   state,
   broken,
+  top,
   stones,
   dark,
   onDown,
@@ -127,6 +167,8 @@ const PieceView = memo(function PieceView({
   /** For a cobblestone path: the SVG path of its stones (before the turn). */
   stones?: string
   dark?: boolean
+  /** The piece seen from above, if that picture is ready. */
+  top?: TopPicture
   selected: boolean
   state: '' | 'bad' | 'warn'
   broken: boolean
@@ -143,6 +185,17 @@ const PieceView = memo(function PieceView({
         <path className={`stones ${dark ? 'dark' : ''}`} d={stones} transform={turnTransform(piece.x, piece.y, w, h, piece.rot)} />
       </g>
     )
+  if (top) {
+    // The picture is made for the piece that is not turned: turn the picture on the plan.
+    const [fw, fh] = piece.rot % 180 ? [h, w] : [w, h]
+    return (
+      <g className="piece-g" onPointerDown={(e) => onDown(e, piece.id)} onPointerEnter={() => onHover(piece.id)} onPointerLeave={() => onHover(null)}>
+        <title>{`${piece.name} (${w}×${h})`}</title>
+        <image className="top-pic" href={top.url} x={-top.pad} y={-top.pad} width={fw + top.pad * 2} height={fh + top.pad * 2} preserveAspectRatio="none" transform={turnTransform(piece.x, piece.y, w, h, piece.rot)} />
+        <rect className={`piece top ${selected ? 'selected' : ''} ${state}`} x={piece.x + 0.03} y={piece.y + 0.03} width={w - 0.06} height={h - 0.06} rx={0.1} />
+      </g>
+    )
+  }
   return (
     <g className="piece-g" onPointerDown={(e) => onDown(e, piece.id)} onPointerEnter={() => onHover(piece.id)} onPointerLeave={() => onHover(null)}>
       <title>{`${piece.name} (${w}×${h})`}</title>
@@ -238,6 +291,11 @@ export default function Canvas(props: Props) {
     const svg = svgRef.current!
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      // With an item in the hand, the wheel turns it, as in the game. Alt + wheel (and a trackpad pinch) zooms.
+      if (propsRef.current.placing && propsRef.current.wheelTurns && !e.altKey && !e.ctrlKey) {
+        if (e.deltaY) propsRef.current.onTurnPlacing(e.deltaY > 0 ? 1 : -1)
+        return
+      }
       const p = toTileRef.current(e)
       const c = propsRef.current.camera ?? fitCamera(svg.clientWidth, svg.clientHeight)
       const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))
@@ -314,7 +372,7 @@ export default function Canvas(props: Props) {
         const { w, h } = pieceSize(sizeOf(placing.name), placing.rot)
         return { x: Math.round(p.x - w / 2), y: Math.round(p.y - h / 2) }
       })()
-      props.onPlace(gr.x, gr.y)
+      props.onPlace(gr.x, gr.y, e.shiftKey)
       return
     }
     if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -442,11 +500,6 @@ export default function Canvas(props: Props) {
     )
   }, [])
 
-  const counts = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const p of pieces) if (p.roomId) m.set(p.roomId, (m.get(p.roomId) ?? 0) + 1)
-    return m
-  }, [pieces])
 
   const sortedPieces = useMemo(() => {
     const order = (p: Piece) => {
@@ -456,6 +509,38 @@ export default function Canvas(props: Props) {
     return [...pieces].sort((a, b) => order(a) - order(b))
   }, [pieces, sizeOf])
 
+  // Furniture seen from above. The module draws it with three.js, so it loads only when it is used.
+  const [tops, setTops] = useState<Map<string, TopPicture>>(() => new Map())
+  const { pieceLook, models, byCategory } = props
+  const placingName = placing?.kind === 'piece' ? placing.name : ''
+  const topNames = useMemo(() => {
+    const names = new Set(pieces.map((q) => q.name))
+    if (placingName) names.add(placingName)
+    return [...names].filter((n) => !pathInfo(n) && !(sizeOf(n).wall && !sizeOf(n).overlay)).sort().join('\n')
+  }, [pieces, placingName, sizeOf])
+  useEffect(() => {
+    if (pieceLook !== 'top' || !topNames) return
+    let stop = () => {}
+    let live = true
+    void import('./topDown').then((m) => {
+      if (live) stop = m.topPictures(topNames.split('\n'), sizeOf, byCategory, models, setTops)
+    })
+    return () => {
+      live = false
+      stop()
+    }
+  }, [pieceLook, topNames, sizeOf, byCategory, models])
+
+  /** For each room: the door marks that meet a doorway of a different room. */
+  const joined = useMemo(() => {
+    const all = rooms.map((r) => ({ id: r.id, doors: roomDoors(r) }))
+    return new Map(all.map((r) => [r.id, r.doors.filter((d) => all.some((o) => o.id !== r.id && o.doors.some((od) => sameDoor(od, d)))).map((d) => d.index).join(',')]))
+  }, [rooms])
+  const { painted } = props
+  const hs = houseStyle(props.style)
+  const floorsUsed = useMemo(() => [...new Set(rooms.map((r) => r.floorStyle))], [rooms])
+
+  const roomIds = useMemo(() => new Set(rooms.map((r) => r.id)), [rooms])
   const stateOf = (id: string): '' | 'bad' | 'warn' => (bad.has(id) ? 'bad' : warn.has(id) ? 'warn' : '')
   const onBroken = useMemo(() => (name: string) => setBroken((b) => new Set(b).add(name)), [])
   const onHover = props.onHover
@@ -468,7 +553,20 @@ export default function Canvas(props: Props) {
   const stableDown = useMemo(() => (e: RPointerEvent, id: string) => downRef.current(e, id), [])
 
   const ghost = placing && ghostRect
+  // Green where the game permits the item, red where it does not (as in the 3D view).
+  const okHere = !ghost || !placing || props.canPlaceAt(ghost.x, ghost.y)
   const lod = cam.s < 9 ? 'lod-far' : ''
+
+  const pieceView = (q: Piece) => {
+    const fp = sizeOf(q.name)
+    const { w, h } = pieceSize(fp, q.rot)
+    const path = pathInfo(q.name)
+    return (
+      <g key={q.id} data-menu-id={q.id} clipPath={fp.overlay && q.roomId && roomIds.has(q.roomId) ? `url(#in-${q.roomId})` : undefined}>
+        <PieceView piece={q} w={w} h={h} overlay={fp.overlay} wall={fp.wall} stones={path ? stonesPath(pathStones(path, fp.w, fp.h)) : undefined} dark={path?.dark} selected={selection.has(q.id)} state={stateOf(q.id)} top={pieceLook === 'top' ? tops.get(q.name) : undefined} broken={pieceLook === 'initials' || broken.has(q.name)} onDown={stableDown} onBroken={onBroken} onHover={onHover} />
+      </g>
+    )
+  }
 
   return (
     <div
@@ -508,9 +606,23 @@ export default function Canvas(props: Props) {
         }}
         role="application"
         aria-label="House plot, 48 by 48 tiles"
-        style={{ touchAction: 'none' }}
+        data-painted={painted || undefined}
+        style={{ touchAction: 'none', ...(painted && { '--wall-out': css(shade(hs.timber, 0.55)), '--wall-in': css(shade(hs.trim, 1.12)) }) } as CSSProperties}
       >
-        <rect className="plot-bg" x={0} y={0} width={PLOT_SIZE} height={PLOT_SIZE} />
+        {painted && (
+          <defs>
+            <pattern id="grass" patternUnits="userSpaceOnUse" width={13} height={13}>
+              <image href={canvasUrl(grassCanvas())} width={13} height={13} preserveAspectRatio="none" />
+            </pattern>
+            {floorsUsed.map((f) => (
+              <pattern key={f} id={`floor-${f}`} patternUnits="userSpaceOnUse" width={FLOOR_SPAN} height={FLOOR_SPAN}>
+                <image href={canvasUrl(floorCanvas(f))} width={FLOOR_SPAN} height={FLOOR_SPAN} preserveAspectRatio="none" />
+              </pattern>
+            ))}
+          </defs>
+        )}
+        <rect className="plot-bg" x={0} y={0} width={PLOT_SIZE} height={PLOT_SIZE} style={painted ? { fill: 'url(#grass)' } : undefined} />
+        {painted && <rect className="plot-tone" x={0} y={0} width={PLOT_SIZE} height={PLOT_SIZE} />}
         {/* The border tiles where the game does not let you build: the plot minus the working area. */}
         <path className="plot-border" fillRule="evenodd" d={`M0,0 H${PLOT_SIZE} V${PLOT_SIZE} H0 Z M${BUILD_AREA.x0},${BUILD_AREA.y0} H${BUILD_AREA.x1} V${BUILD_AREA.y1} H${BUILD_AREA.x0} Z`}>
           <title>You cannot build on the border tiles of the plot</title>
@@ -522,27 +634,73 @@ export default function Canvas(props: Props) {
             <path key={r.id} className="room-below" d={shapePath(ROOM_BY_ID[r.type].shape, ROOM_BY_ID[r.type].w, ROOM_BY_ID[r.type].h)} transform={glyphTransform(r)} />
           ))}
         </g>
+        {painted && (
+          <g className="room-shadows">
+            {rooms.map((r) => (
+              <path key={r.id} d={pointsPath(roomOutline(r))} transform="translate(0.35,0.45)" />
+            ))}
+          </g>
+        )}
         <g className="room-layer">
           {rooms.map((r) => (
             <g key={r.id} data-menu-id={r.id}>
-              <RoomView room={r} selected={selection.has(r.id)} state={stateOf(r.id)} count={counts.get(r.id) ?? 0} onDown={stableDown} onDoorMenu={onDoorMenu} onHover={onHover} />
+              <RoomFloor room={r} painted={painted} onDown={stableDown} onHover={onHover} />
             </g>
           ))}
         </g>
-        <g className="piece-layer">
-          {sortedPieces.map((q) => {
-            const fp = sizeOf(q.name)
-            const { w, h } = pieceSize(fp, q.rot)
-            const path = pathInfo(q.name)
+        {/* A large rug is wider than its tiles: it stops at the walls of its room. */}
+        <defs>
+          {rooms.map((r) => (
+            <clipPath key={r.id} id={`in-${r.id}`}>
+              <path d={pointsPath(roomOutline(r))} />
+            </clipPath>
+          ))}
+        </defs>
+        <g className="piece-layer">{sortedPieces.filter((q) => sizeOf(q.name).overlay).map(pieceView)}</g>
+        <g className="wall-layer">
+          {rooms.map((r) => (
+            <RoomWalls key={r.id} room={r} selected={selection.has(r.id)} state={stateOf(r.id)} joined={joined.get(r.id) ?? ''} painted={painted} />
+          ))}
+        </g>
+        <g className="piece-layer">{sortedPieces.filter((q) => !sizeOf(q.name).overlay).map(pieceView)}</g>
+        <g className="stairs-layer">
+          {rooms
+            .filter((r) => r.stairs)
+            .map((r) => {
+              const { w, h } = roomSize(ROOM_BY_ID[r.type], r.rot)
+              return (
+                <g key={r.id} className="stairs" transform={`translate(${r.x + w / 2},${r.y + h / 2})`}>
+                  <circle r={1} />
+                  <path d={STAIR_LINES} />
+                  <circle className="stairs-post" r={0.24} />
+                </g>
+              )
+            })}
+        </g>
+        <g className="door-layer">
+          {rooms.map((r) => (
+            <DoorHits key={r.id} room={r} joined={joined.get(r.id) ?? ''} onDoorMenu={onDoorMenu} />
+          ))}
+        </g>
+        <g className="label-layer">
+          {rooms.map((r) => {
+            const text = roomName(r)
+            const wide = text.length * 0.3 + 0.5
             return (
-              <g key={q.id} data-menu-id={q.id}>
-                <PieceView piece={q} w={w} h={h} overlay={fp.overlay} wall={fp.wall} stones={path ? stonesPath(pathStones(path, fp.w, fp.h)) : undefined} dark={path?.dark} selected={selection.has(q.id)} state={stateOf(q.id)} broken={!props.pictures || broken.has(q.name)} onDown={stableDown} onBroken={onBroken} onHover={onHover} />
+              <g key={r.id} className={`room-tag ${selection.has(r.id) ? 'selected' : ''}`} transform={`translate(${r.x + 0.25},${r.y})`}>
+                <rect x={0} y={-0.42} width={wide} height={0.84} rx={0.12} />
+                <text x={wide / 2} y={0.03} textAnchor="middle" dominantBaseline="central">
+                  {text}
+                </text>
               </g>
             )
           })}
         </g>
-        {ghost && placing?.kind === 'room' && <path className="room-ghost" d={shapePath(ROOM_BY_ID[placing.type].shape, ROOM_BY_ID[placing.type].w, ROOM_BY_ID[placing.type].h)} transform={glyphTransform({ type: placing.type, x: ghost.x, y: ghost.y, rot: placing.rot })} />}
-        {ghost && placing?.kind === 'piece' && <rect className="piece-ghost" x={ghost.x} y={ghost.y} width={ghost.w} height={ghost.h} rx={0.15} />}
+        {ghost && placing?.kind === 'piece' && pieceLook === 'top' && tops.get(placing.name) && (
+          <image className="ghost-pic" href={tops.get(placing.name)!.url} x={-tops.get(placing.name)!.pad} y={-tops.get(placing.name)!.pad} width={sizeOf(placing.name).w + tops.get(placing.name)!.pad * 2} height={sizeOf(placing.name).h + tops.get(placing.name)!.pad * 2} transform={turnTransform(ghost.x, ghost.y, ghost.w, ghost.h, placing.rot)} />
+        )}
+        {ghost && placing?.kind === 'room' && <path className={`room-ghost ${okHere ? '' : 'no'}`} d={shapePath(ROOM_BY_ID[placing.type].shape, ROOM_BY_ID[placing.type].w, ROOM_BY_ID[placing.type].h)} transform={glyphTransform({ type: placing.type, x: ghost.x, y: ghost.y, rot: placing.rot })} />}
+        {ghost && placing?.kind === 'piece' && <rect className={`piece-ghost ${okHere ? '' : 'no'}`} x={ghost.x} y={ghost.y} width={ghost.w} height={ghost.h} rx={0.15} />}
         {boxRect && <rect className="box-select" x={boxRect.x} y={boxRect.y} width={boxRect.w} height={boxRect.h} />}
       </svg>
     </div>
